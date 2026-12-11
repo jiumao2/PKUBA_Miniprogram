@@ -129,6 +129,10 @@ class MiniAppSession(UUIDModel):
 
 
 class Season(UUIDModel):
+    class ScoresheetRules(models.TextChoices):
+        FIBA_2024 = "fiba_2024", "FIBA 2024"
+        FIBA_2026 = "fiba_2026", "FIBA 2026"
+
     class Status(models.TextChoices):
         SETUP = "SETUP", "准备中"
         PUBLISHED = "PUBLISHED", "已公开"
@@ -142,6 +146,10 @@ class Season(UUIDModel):
     competition_type = models.CharField(max_length=24, choices=CompetitionType.choices)
     year = models.PositiveIntegerField()
     status = models.CharField(max_length=24, choices=Status.choices, default=Status.SETUP)
+    scoresheet_rules = models.CharField(
+        max_length=12, choices=ScoresheetRules.choices,
+        default=ScoresheetRules.FIBA_2024, db_default="fiba_2024",
+    )
     timezone = models.CharField(max_length=64, default="Asia/Shanghai")
     starts_on = models.DateField()
     ends_on = models.DateField()
@@ -166,6 +174,10 @@ class Season(UUIDModel):
             ),
             models.CheckConstraint(
                 condition=Q(ends_on__gte=models.F("starts_on")), name="season_dates_ordered"
+            ),
+            models.CheckConstraint(
+                condition=Q(scoresheet_rules__in=["fiba_2024", "fiba_2026"]),
+                name="season_scoresheet_rules_supported",
             ),
         ]
 

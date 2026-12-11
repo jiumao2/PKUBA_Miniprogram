@@ -3716,6 +3716,10 @@ export interface components {
         };
         /** SeasonConfigurationOut */
         SeasonConfigurationOut: {
+            /** Scoresheet Rules */
+            scoresheet_rules: string;
+            /** Scoresheet Rules Locked */
+            scoresheet_rules_locked: boolean;
             /**
              * Id
              * Format: uuid
@@ -3836,6 +3840,8 @@ export interface components {
         };
         /** CreateSeasonIn */
         CreateSeasonIn: {
+            /** Scoresheet Rules */
+            scoresheet_rules?: string | null;
             /** Name */
             name: string;
             /** Competition Type */
@@ -3931,6 +3937,8 @@ export interface components {
         };
         /** UpdateSeasonConfigurationIn */
         UpdateSeasonConfigurationIn: {
+            /** Scoresheet Rules */
+            scoresheet_rules?: string | null;
             /** Expected Version */
             expected_version: number;
             /** Name */
@@ -4006,6 +4014,8 @@ export interface components {
         };
         /** PreviewSeasonConfigurationIn */
         PreviewSeasonConfigurationIn: {
+            /** Scoresheet Rules */
+            scoresheet_rules?: string | null;
             /** Expected Version */
             expected_version: number;
             /** Name */
@@ -7143,6 +7153,25 @@ export interface components {
             /** Division Names */
             division_names: string[];
         };
+        /** CoachPostFoulMarker */
+        CoachPostFoulMarker: {
+            /** Slot */
+            slot: number;
+            code: components["schemas"]["FoulCode"];
+            /** Catalog Id */
+            catalog_id?: string | null;
+            /** @default plain */
+            mark_style: components["schemas"]["FoulMarkStyle"];
+            /** Free Throws */
+            free_throws?: number | null;
+            /**
+             * Cancelled
+             * @default false
+             */
+            cancelled: boolean;
+            /** Period */
+            period?: number | null;
+        };
         /**
          * DocumentStatus
          * @enum {string}
@@ -7329,6 +7358,25 @@ export interface components {
             /** Post Foul Markers */
             post_foul_markers?: components["schemas"]["PostFoulMarker"][];
         };
+        /** PlayerHeadCoach */
+        PlayerHeadCoach: {
+            /** Row */
+            row: number;
+            /** Coach Name */
+            coach_name: string;
+            /**
+             * Player Name
+             * @default
+             */
+            player_name: string;
+            /**
+             * Jersey Number
+             * @default
+             */
+            jersey_number: string;
+            /** Last Role */
+            last_role?: ("player" | "head_coach") | null;
+        };
         /**
          * PostFoulMarker
          * @description A rule marker written in the unboxed column after the last formal foul cell.
@@ -7459,7 +7507,10 @@ export interface components {
             source_version: number;
             /** Status */
             status: string;
-            draft: components["schemas"]["ScoresheetDocument"];
+            /** Draft */
+            draft: components["schemas"]["ScoresheetDocument"] | {
+                [key: string]: unknown;
+            };
             /** Draft Version */
             draft_version: number;
             /** Event Sequence */
@@ -7597,6 +7648,7 @@ export interface components {
         };
         /** TeamEntry */
         TeamEntry: {
+            player_head_coach?: components["schemas"]["PlayerHeadCoach"] | null;
             side: components["schemas"]["TeamSide"];
             /**
              * Name
@@ -7612,11 +7664,11 @@ export interface components {
             /** Coach Fouls */
             coach_fouls?: components["schemas"]["FoulEntry"][];
             /** Coach Post Foul Markers */
-            coach_post_foul_markers?: components["schemas"]["PostFoulMarker"][];
+            coach_post_foul_markers?: components["schemas"]["CoachPostFoulMarker"][];
             /** Assistant Coach Fouls */
             assistant_coach_fouls?: components["schemas"]["FoulEntry"][];
             /** Assistant Coach Post Foul Markers */
-            assistant_coach_post_foul_markers?: components["schemas"]["PostFoulMarker"][];
+            assistant_coach_post_foul_markers?: components["schemas"]["CoachPostFoulMarker"][];
             /**
              * Head Coach
              * @default
@@ -7746,6 +7798,11 @@ export interface components {
         };
         /** LeaseAcquireIn */
         LeaseAcquireIn: {
+            /**
+             * Rules Capability
+             * @default 1
+             */
+            rules_capability: number;
             /** Client Id */
             client_id: string;
             /**
@@ -7766,6 +7823,11 @@ export interface components {
         };
         /** LeaseCommandIn */
         LeaseCommandIn: {
+            /**
+             * Rules Capability
+             * @default 1
+             */
+            rules_capability: number;
             /** Client Id */
             client_id: string;
             /**
@@ -7783,6 +7845,11 @@ export interface components {
         };
         /** LeaseForceIn */
         LeaseForceIn: {
+            /**
+             * Rules Capability
+             * @default 1
+             */
+            rules_capability: number;
             /** Client Id */
             client_id: string;
             /**
@@ -7818,6 +7885,11 @@ export interface components {
         };
         /** SaveDraftIn */
         SaveDraftIn: {
+            /**
+             * Rules Capability
+             * @default 1
+             */
+            rules_capability: number;
             /** Expected Version */
             expected_version: number;
             /** Lease Token */
@@ -7844,6 +7916,11 @@ export interface components {
         };
         /** ReviewRegionIn */
         ReviewRegionIn: {
+            /**
+             * Rules Capability
+             * @default 1
+             */
+            rules_capability: number;
             /** Expected Version */
             expected_version: number;
             /** Lease Token */
@@ -7878,6 +7955,11 @@ export interface components {
         };
         /** ReviewGameContextIn */
         ReviewGameContextIn: {
+            /**
+             * Rules Capability
+             * @default 1
+             */
+            rules_capability: number;
             /** Expected Version */
             expected_version: number;
             /** Lease Token */
@@ -7901,6 +7983,11 @@ export interface components {
         };
         /** MutationContextIn */
         MutationContextIn: {
+            /**
+             * Rules Capability
+             * @default 1
+             */
+            rules_capability: number;
             /** Expected Version */
             expected_version: number;
             /** Lease Token */
@@ -7915,6 +8002,11 @@ export interface components {
         };
         /** AcknowledgeWarningsIn */
         AcknowledgeWarningsIn: {
+            /**
+             * Rules Capability
+             * @default 1
+             */
+            rules_capability: number;
             /** Expected Version */
             expected_version: number;
             /** Lease Token */
@@ -7931,6 +8023,11 @@ export interface components {
         };
         /** RecognitionRetryIn */
         RecognitionRetryIn: {
+            /**
+             * Rules Capability
+             * @default 1
+             */
+            rules_capability: number;
             /** Expected Version */
             expected_version: number;
             /** Lease Token */
@@ -7950,6 +8047,11 @@ export interface components {
         };
         /** ApplyRecognitionIn */
         ApplyRecognitionIn: {
+            /**
+             * Rules Capability
+             * @default 1
+             */
+            rules_capability: number;
             /** Expected Version */
             expected_version: number;
             /** Lease Token */

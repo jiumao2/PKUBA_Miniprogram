@@ -23,7 +23,7 @@ from core.models import (
     Season,
 )
 from core.scoresheet_schema_v2 import ensure_v2_document, has_recognition_result
-from core.scoresheet_v2.models import ScoresheetDocument
+from core.scoresheet_v2.models import ScoresheetDocument, supported_document
 from core.scoresheet_v2.recognition import PROMPT_VERSION
 from core.scoresheet_v2.template import load_template_definition
 from core.services.competition_corrections import proposed_game_for_correction
@@ -149,7 +149,7 @@ class ScoresheetDetailOut(ScoresheetWorkflowOut):
     source: dict[str, Any] | None
     source_version: int
     status: str
-    draft: ScoresheetDocument
+    draft: ScoresheetDocument | dict[str, Any]
     draft_version: int
     event_sequence: int
     reviewed_regions: dict[str, Any]
@@ -192,6 +192,7 @@ class ScoresheetSyncOut(ScoresheetWorkflowOut):
 
 
 class LeaseAcquireIn(Schema):
+    rules_capability: int = 1
     client_id: str
     surface: Literal["WEB", "MINIAPP"]
     lease_token: str = ""
@@ -223,6 +224,7 @@ class ScoresheetRecognitionCapabilityOut(Schema):
 
 
 class MutationContextIn(Schema):
+    rules_capability: int = 1
     expected_version: int
     lease_token: str
     client_id: str
@@ -419,8 +421,8 @@ def _detail(
         draft["status"] = "validated"
     else:
         draft["status"] = "needs_review" if has_recognition_result(draft) else "draft"
-    if source:
-        draft["source"].update(
+    if source and supported_document(draft):
+        draft.setdefault("source", {}).update(
             {
                 "original_filename": source["filename"],
                 "original_url": source["url"],
@@ -803,6 +805,7 @@ def acquire_scoresheet_lease(request: HttpRequest, scoresheet_id: UUID, payload:
         lease, token, read_only, read_only_reason = acquire_edit_lease(
             scoresheet_id=scoresheet_id,
             actor=request.auth,
+            rules_capability=payload.rules_capability,
             client_id=payload.client_id,
             surface=payload.surface,
             resume_token=payload.lease_token,
@@ -836,6 +839,7 @@ def heartbeat_scoresheet_lease(request: HttpRequest, scoresheet_id: UUID, payloa
             scoresheet_id=scoresheet_id,
             actor=request.auth,
             lease_token=payload.lease_token,
+            rules_capability=payload.rules_capability,
             client_id=payload.client_id,
             surface=payload.surface,
         )
@@ -882,6 +886,7 @@ def force_scoresheet_lease(request: HttpRequest, scoresheet_id: UUID, payload: L
         lease, token = force_takeover_edit_lease(
             scoresheet_id=scoresheet_id,
             actor=request.auth,
+            rules_capability=payload.rules_capability,
             client_id=payload.client_id,
             surface=payload.surface,
             confirmed=payload.confirmed,
@@ -914,6 +919,7 @@ def update_scoresheet_draft(request: HttpRequest, scoresheet_id: UUID, payload: 
             actor=request.auth,
             expected_version=payload.expected_version,
             lease_token=payload.lease_token,
+            rules_capability=payload.rules_capability,
             client_id=payload.client_id,
             surface=payload.surface,
             changes=[row.dict() for row in payload.changes],
@@ -947,6 +953,7 @@ def set_scoresheet_region_review(
             actor=request.auth,
             expected_version=payload.expected_version,
             lease_token=payload.lease_token,
+            rules_capability=payload.rules_capability,
             client_id=payload.client_id,
             surface=payload.surface,
             region=region,
@@ -1022,6 +1029,7 @@ def validate_scoresheet_endpoint(
             actor=request.auth,
             expected_version=payload.expected_version,
             lease_token=payload.lease_token,
+            rules_capability=payload.rules_capability,
             client_id=payload.client_id,
             surface=payload.surface,
         )
@@ -1050,6 +1058,7 @@ def acknowledge_scoresheet_warnings(
             actor=request.auth,
             expected_version=payload.expected_version,
             lease_token=payload.lease_token,
+            rules_capability=payload.rules_capability,
             client_id=payload.client_id,
             surface=payload.surface,
             warning_ids=payload.warning_ids,
@@ -1082,6 +1091,7 @@ def publish_scoresheet_endpoint(
                 actor=request.auth,
                 expected_version=payload.expected_version,
                 lease_token=payload.lease_token,
+                rules_capability=payload.rules_capability,
                 client_id=payload.client_id,
                 surface=payload.surface,
             )
@@ -1133,6 +1143,7 @@ def retry_scoresheet_recognition(
                 actor=request.auth,
                 expected_version=payload.expected_version,
                 lease_token=payload.lease_token,
+                rules_capability=payload.rules_capability,
                 client_id=payload.client_id,
                 surface=payload.surface,
                 confirmed_overwrite=payload.confirmed_overwrite,
@@ -1230,6 +1241,7 @@ def apply_scoresheet_recognition(
             actor=request.auth,
             expected_version=payload.expected_version,
             lease_token=payload.lease_token,
+            rules_capability=payload.rules_capability,
             client_id=payload.client_id,
             surface=payload.surface,
             regions=payload.regions,
@@ -1338,7 +1350,15 @@ def download_scoresheet_pdf(request: HttpRequest, scoresheet_id: UUID):
     try:
         _require_admin(request)
         scoresheet = _get_scoresheet(scoresheet_id)
-        content = render_scoresheet_pdf(scoresheet.draft)
+        if not supported_document(scoresheet.draft):
+            raise ScoresheetError(
+                "SCORESHEET_RULES_UNSUPPORTED", "请查看原图，或升级后导出此版本记录表。", status=409
+            )
+        document = ensure_v2_document(
+            scoresheet.draft, scoresheet.game_prior_snapshot, scoresheet.roster_snapshot,
+            document_id=str(scoresheet.id),
+        )
+        content = render_scoresheet_pdf(document)
         response = HttpResponse(content, content_type="application/pdf")
         response["Content-Disposition"] = (
             f"attachment; filename*=UTF-8''{quote(scoresheet.game.code + '-scoresheet.pdf')}"

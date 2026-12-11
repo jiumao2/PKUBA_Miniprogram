@@ -46,6 +46,8 @@ from core.scoresheet_schema_v2 import (
     region_digest,
     roster_prior_snapshot,
 )
+from core.scoresheet_v2.fouls import PLAYER_FOULS, paper_foul_label
+from core.scoresheet_v2.models import supported_document
 from core.scoresheet_v2.recognition import PROMPT_VERSION
 from core.services.archive_invalidation import invalidate_ready_season_archives
 from core.services.game_results import append_game_result_revision
@@ -63,6 +65,7 @@ from core.services.scoresheet_game_context import (
     reviewed_document,
     validation_with_context,
 )
+from core.services.scoresheet_rules import scoresheet_rules_active
 
 LEASE_SECONDS = 60
 
@@ -468,6 +471,51 @@ def _assert_no_running_recognition(scoresheet: GameScoresheet) -> None:
         )
 
 
+def needs_fiba_rules_client(draft: dict) -> bool:
+    if draft.get("rules_profile", "fiba_2024") != "fiba_2024":
+        return True
+    problems = (draft.get("recognition") or {}).get("problem_paths", [])
+    if any("/fouls/position/" in path for path in problems):
+        return True
+
+    def in_grid_marker(entries, limit):
+        for index, entry in enumerate(entries or [], 1):
+            slot = entry.get("slot", index) if isinstance(entry, dict) else index
+            code = entry.get("code") if isinstance(entry, dict) else entry
+            if slot <= limit and code in {"GD", "F"}:
+                return True
+        return False
+
+    teams = draft.get("teams") or []
+    for team in teams.values() if isinstance(teams, dict) else teams:
+        if team.get("player_head_coach"):
+            return True
+        for role, key in (
+            ("head_coach", "coach_fouls"), ("assistant_coach", "assistant_coach_fouls"),
+        ):
+            legacy = team.get(role)
+            fouls = legacy.get("fouls", []) if isinstance(legacy, dict) else []
+            if in_grid_marker(team.get(key, fouls), 3):
+                return True
+        if any(in_grid_marker(player.get("fouls"), 5) for player in team.get("players", [])):
+            return True
+    return False
+
+
+def _assert_rules_client(draft: dict, rules_capability: int) -> None:
+    if not supported_document(draft):
+        raise ScoresheetError(
+            "SCORESHEET_RULES_UNSUPPORTED", "此版本记录表只能查看，请升级后编辑。", status=409
+        )
+    if not needs_fiba_rules_client(draft):
+        return
+    if not scoresheet_rules_active():
+        raise ScoresheetError("SCORESHEET_RULES_NOT_ACTIVE", "新版记录表规则尚未启用。", status=409)
+    if rules_capability != 2:
+        raise ScoresheetError("SCORESHEET_CLIENT_UPGRADE_REQUIRED",
+                              "当前客户端不能编辑本表的犯规记号，请升级后再操作。", status=409)
+
+
 def _assert_lease_locked(
     scoresheet: GameScoresheet,
     *,
@@ -475,11 +523,13 @@ def _assert_lease_locked(
     lease_token: str,
     client_id: str,
     surface: str,
+    rules_capability: int = 2,
 ) -> ScoresheetEditLease:
     if scoresheet.game.status in {Game.Status.FORFEIT, Game.Status.VOID}:
         raise ScoresheetError(
             "SCORESHEET_NOT_REQUIRED", "本场已弃权或作废，无需记录表核对或发布。", status=409,
         )
+    _assert_rules_client(scoresheet.draft, rules_capability)
     _assert_correction_permission(scoresheet, actor)
     _assert_recognition_inactive(scoresheet, actor=actor)
     lease = _active_lease_locked(scoresheet)
@@ -552,6 +602,10 @@ def register_scoresheet_source(
             scoresheet = GameScoresheet.objects.create(game=locked_game)
             recognition_trigger = ScoresheetRecognitionRun.Trigger.UPLOAD
         else:
+            if not supported_document(scoresheet.draft):
+                raise ScoresheetError(
+                    "SCORESHEET_RULES_UNSUPPORTED", "请升级后再替换此记录表的来源。", status=409
+                )
             recognition_trigger = ScoresheetRecognitionRun.Trigger.REUPLOAD
             _assert_correction_permission(scoresheet, actor)
             _assert_recognition_inactive(scoresheet, actor=actor)
@@ -584,6 +638,7 @@ def register_scoresheet_source(
         scoresheet.draft = new_document(
             prior,
             roster,
+            rules_profile=locked_game.season.scoresheet_rules,
             document_id=str(scoresheet.id),
             source={
                 "original_filename": asset.original_filename,
@@ -743,6 +798,7 @@ def acquire_edit_lease(
     surface: str,
     resume_token: str = "",
     archived_correction_confirmed: bool = False,
+    rules_capability: int = 2,
 ) -> tuple[ScoresheetEditLease | None, str | None, bool, str]:
     if not actor.is_pkuba_admin:
         raise ScoresheetError("ADMIN_REQUIRED", "该操作仅限管理员。", status=403)
@@ -754,6 +810,7 @@ def acquire_edit_lease(
         except GameScoresheet.DoesNotExist as error:
             raise ScoresheetError("SCORESHEET_NOT_FOUND", "记录表不存在。", status=404) from error
         try:
+            _assert_rules_client(scoresheet.draft, rules_capability)
             _assert_scoresheet_operable(
                 scoresheet,
                 actor=actor,
@@ -861,11 +918,12 @@ def heartbeat_edit_lease(
     lease_token: str,
     client_id: str,
     surface: str,
+    rules_capability: int = 2,
 ) -> ScoresheetEditLease:
     with transaction.atomic():
         scoresheet = GameScoresheet.objects.select_for_update().get(id=scoresheet_id)
         lease = _assert_lease_locked(
-            scoresheet,
+            scoresheet, rules_capability=rules_capability,
             actor=actor,
             lease_token=lease_token,
             client_id=client_id,
@@ -923,6 +981,7 @@ def force_takeover_edit_lease(
     surface: str,
     confirmed: bool,
     archived_correction_confirmed: bool = False,
+    rules_capability: int = 2,
 ) -> tuple[ScoresheetEditLease, str]:
     if not actor.is_pkuba_superadmin:
         raise ScoresheetError("SUPERADMIN_REQUIRED", "强制接管仅限超级管理员。", status=403)
@@ -930,6 +989,7 @@ def force_takeover_edit_lease(
         raise ScoresheetError("CONFIRMATION_REQUIRED", "强制接管前必须二次确认。")
     with transaction.atomic():
         scoresheet = GameScoresheet.objects.select_for_update().get(id=scoresheet_id)
+        _assert_rules_client(scoresheet.draft, rules_capability)
         _assert_scoresheet_operable(
             scoresheet,
             actor=actor,
@@ -1003,12 +1063,13 @@ def save_draft_changes(
     change_type: str = "FIELD_EDIT",
     explicit_save: bool = False,
     allow_recognition_replace: bool = False,
+    rules_capability: int = 2,
 ) -> GameScoresheet:
     with transaction.atomic():
         scoresheet = GameScoresheet.objects.select_for_update().get(id=scoresheet_id)
         _assert_correction_permission(scoresheet, actor)
         lease = _assert_lease_locked(
-            scoresheet,
+            scoresheet, rules_capability=rules_capability,
             actor=actor,
             lease_token=lease_token,
             client_id=client_id,
@@ -1027,6 +1088,7 @@ def save_draft_changes(
             changes,
             allow_recognition_replace=allow_recognition_replace,
         )
+        _assert_rules_client(updated, rules_capability)
         if not normalized:
             return scoresheet
         semantic_changes = _document_changes(before_document, updated)
@@ -1099,6 +1161,7 @@ def review_region(
     surface: str,
     region: str,
     reviewed: bool,
+    rules_capability: int = 2,
 ) -> GameScoresheet:
     if region not in REGIONS:
         raise ScoresheetError("REGION_INVALID", "记录表区域不合法。")
@@ -1106,7 +1169,7 @@ def review_region(
         scoresheet = GameScoresheet.objects.select_for_update().get(id=scoresheet_id)
         _assert_correction_permission(scoresheet, actor)
         lease = _assert_lease_locked(
-            scoresheet,
+            scoresheet, rules_capability=rules_capability,
             actor=actor,
             lease_token=lease_token,
             client_id=client_id,
@@ -1208,12 +1271,14 @@ def review_scoresheet_game_context(
     review_token: str,
     confirmed: bool,
     player_mappings: list[dict] | None = None,
+    rules_capability: int = 2,
 ) -> GameScoresheet:
     with transaction.atomic():
         sheet, actor = _lock_publication_context(scoresheet_id, actor)
         _assert_correction_permission(sheet, actor)
         lease = _assert_lease_locked(
-            sheet, actor=actor, lease_token=lease_token, client_id=client_id, surface=surface
+            sheet, rules_capability=rules_capability, actor=actor, lease_token=lease_token,
+            client_id=client_id, surface=surface
         )
         _assert_scoresheet_operable(
             sheet, actor=actor, surface=surface, allow_archived_correction=lease.archived_correction
@@ -1378,12 +1443,13 @@ def validate_scoresheet(
     lease_token: str,
     client_id: str,
     surface: str,
+    rules_capability: int = 2,
 ) -> GameScoresheet:
     with transaction.atomic():
         scoresheet, actor = _lock_publication_context(scoresheet_id, actor)
         _assert_correction_permission(scoresheet, actor)
         lease = _assert_lease_locked(
-            scoresheet,
+            scoresheet, rules_capability=rules_capability,
             actor=actor,
             lease_token=lease_token,
             client_id=client_id,
@@ -1451,12 +1517,13 @@ def acknowledge_warnings(
     client_id: str,
     surface: str,
     warning_ids: list[str],
+    rules_capability: int = 2,
 ) -> GameScoresheet:
     with transaction.atomic():
         scoresheet = GameScoresheet.objects.select_for_update().get(id=scoresheet_id)
         _assert_correction_permission(scoresheet, actor)
         lease = _assert_lease_locked(
-            scoresheet,
+            scoresheet, rules_capability=rules_capability,
             actor=actor,
             lease_token=lease_token,
             client_id=client_id,
@@ -1551,6 +1618,7 @@ def _build_stats(
                 player_id or f"{side}:{player.get('jersey_number') or ''}", {}
             )
             fouls = player.get("fouls") if isinstance(player.get("fouls"), list) else []
+            fouls = [entry for entry in fouls if entry.get("code") in PLAYER_FOULS]
             participation = str(player.get("participation") or "none")
             player_rows.append(
                 GamePlayerStat(
@@ -1580,6 +1648,7 @@ def publish_scoresheet(
     lease_token: str,
     client_id: str,
     surface: str,
+    rules_capability: int = 2,
 ) -> ScoresheetPublication:
     if not actor.is_pkuba_admin:
         raise ScoresheetError("ADMIN_REQUIRED", "发布仅限管理员。", status=403)
@@ -1597,7 +1666,7 @@ def publish_scoresheet(
             raise ScoresheetError("SCORESHEET_NOT_FOUND", "记录表不存在。", status=404) from error
         _assert_correction_permission(scoresheet, actor)
         lease = _assert_lease_locked(
-            scoresheet,
+            scoresheet, rules_capability=rules_capability,
             actor=actor,
             lease_token=lease_token,
             client_id=client_id,
@@ -1848,6 +1917,7 @@ def retry_recognition(
     client_id: str,
     surface: str,
     confirmed_overwrite: bool = False,
+    rules_capability: int = 2,
 ) -> ScoresheetRecognitionRun:
     if not actor.is_pkuba_admin:
         raise ScoresheetError("ADMIN_REQUIRED", "重新识别仅限管理员。", status=403)
@@ -1861,7 +1931,7 @@ def retry_recognition(
                 status=409,
             )
         lease = _assert_lease_locked(
-            scoresheet,
+            scoresheet, rules_capability=rules_capability,
             actor=actor,
             lease_token=lease_token,
             client_id=client_id,
@@ -2048,6 +2118,7 @@ def apply_recognition_regions(
     client_id: str,
     surface: str,
     regions: list[str],
+    rules_capability: int = 2,
 ) -> GameScoresheet:
     allowed = set(REGIONS)
     selected = set(regions)
@@ -2095,6 +2166,7 @@ def apply_recognition_regions(
             merged["officials"] = candidate["officials"]
         merged["recognition"] = candidate["recognition"]
         saved = save_draft_changes(
+            rules_capability=rules_capability,
             scoresheet_id=scoresheet_id,
             actor=actor,
             expected_version=expected_version,
@@ -2192,7 +2264,7 @@ def publication_csv(publication: ScoresheetPublication) -> bytes:
                 row.two_point_events,
                 row.three_point_events,
                 row.personal_fouls,
-                " ".join(str(value) for value in row.foul_types),
+                " ".join(map(paper_foul_label, row.foul_types)),
             ]
         )
     return output.getvalue().encode("utf-8-sig")
@@ -2262,7 +2334,7 @@ def season_stats_xlsx(season_id) -> bytes:
                     stat.two_point_events,
                     stat.three_point_events,
                     stat.personal_fouls,
-                    " ".join(str(value) for value in stat.foul_types),
+                    " ".join(map(paper_foul_label, stat.foul_types)),
                 ]
             )
     output = io.BytesIO()

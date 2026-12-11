@@ -296,3 +296,10 @@ ls -lt /opt/pkuba/production/deploy/logs
 - 不得只恢复数据库、媒体或归档中的一部分。
 - `scripts/deploy-wsl.ps1` 只用于本地，不能复用于服务器。
 - GitHub CI 绿、readiness 绿或本地 QA 都不能替代生产授权、真实蓝绿演练和微信发布。
+
+
+### 记录表规则的兼容发布
+
+先发布携带 `0051_season_scoresheet_rules` 的兼容版本。旧赛季与此阶段的新赛季默认 2024，兼容版本的应用和 worker 均能读取两套规则。确认生产活动槽的能力为 `period-fiba-scoresheet-v1` 后，功能版本才可执行 `0052_activate_scoresheet_rules`。它只切换新赛季默认值，历史记录不回填。
+
+功能版本要求上一槽具备同一能力。回切兼容应用时保留已经执行的迁移，兼容 worker 按数据库中的启用记录和文档自身的规则处理重试。旧界面遇到无法表达的记号只能查看。后续编辑需要支持该规则的客户端。

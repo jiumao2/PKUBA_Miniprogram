@@ -5,6 +5,7 @@ import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from .fouls import PLAYER_FOULS, disqualification_issues
 from .models import (
     ScoreMark,
     ScoresheetDocument,
@@ -45,7 +46,7 @@ def _valid_jersey(value: str) -> bool:
 
 def _has_slot_gap(entries: list) -> bool:
     slots = sorted(entry.slot for entry in entries)
-    return bool(slots) and slots != list(range(1, slots[-1] + 1))
+    return any(slot != expected for expected, slot in enumerate(slots, 1))
 
 
 def _foul_suffix(entry) -> str:
@@ -161,11 +162,6 @@ def validate_document(
     issues: list[ValidationIssue] = []
     profiles = json.loads(rule_profiles_path.read_text(encoding="utf-8"))
     profile = profiles[document.rules_profile.value]
-    counted_player_foul_codes = {
-        marking["code"]
-        for marking in profile["foul_markings"]
-        if "player" in marking.get("editor_groups", [])
-    }
     allowed_foul_markings: dict[str, set[tuple[str, str, str]]] = defaultdict(set)
     for marking in profile["foul_markings"]:
         for subject in marking.get("subjects", []):
@@ -179,7 +175,9 @@ def validate_document(
         allowed = allowed_foul_markings[subject]
         for index, entry in enumerate(entries):
             signature = (entry.code.value, entry.mark_style.value, _foul_suffix(entry))
-            if signature in allowed:
+            if signature in allowed and not (
+                entry.code in {"C", "B", "BD"} and "/players/" in path
+            ):
                 continue
             issues.append(
                 _issue(
@@ -202,6 +200,36 @@ def validate_document(
 
     if document.recognition is not None:
         for path in document.recognition.problem_paths:
+            cell = re.fullmatch(
+                r"/teams/([01])/(players/row/(\d+)|head_coach|assistant_coach)/fouls/position/(\d+)",
+                path,
+            )
+            if cell:
+                side = TeamSide.A if cell[1] == "0" else TeamSide.B
+                team = teams[side]
+                pos = int(cell[4])
+                if cell[3]:
+                    player = next((p for p in team.players if p.row == int(cell[3])), None)
+                    formal, post, limit = (
+                        (player.fouls, player.post_foul_markers, 5) if player else ([], [], 5)
+                    )
+                    person = f"第 {cell[3]} 行队员"
+                elif cell[2] == "head_coach":
+                    formal, post, limit = team.coach_fouls, team.coach_post_foul_markers, 3
+                    person = "主教练"
+                else:
+                    formal = team.assistant_coach_fouls
+                    post, limit = team.assistant_coach_post_foul_markers, 3
+                    person = "助理教练员"
+                resolved = any(entry.slot == pos for entry in formal) or any(
+                    limit + entry.slot == pos for entry in post
+                )
+                if not resolved:
+                    issues.append(_issue(
+                        "FOUL_MARK_UNREADABLE", ValidationSeverity.ERROR, [path],
+                        f"{side} 队{person}第 {pos} 格的记号不清，请对照原图核实。",
+                    ))
+                continue
             issues.append(
                 _issue(
                     "RECOGNITION_REVIEW_REQUIRED",
@@ -234,6 +262,7 @@ def validate_document(
     for side in (TeamSide.A, TeamSide.B):
         team = teams[side]
         team_index = 0 if side == TeamSide.A else 1
+        issues.extend(disqualification_issues(team, team_index, document.rules_profile))
         if not team.name.strip():
             issues.append(
                 _issue(
@@ -290,7 +319,7 @@ def validate_document(
                     )
                 )
             counted_fouls = sum(
-                foul.code.value in counted_player_foul_codes for foul in player.fouls
+                foul.code.value in PLAYER_FOULS for foul in player.fouls
             )
             if counted_fouls > 5:
                 issues.append(

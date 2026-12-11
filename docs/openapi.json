@@ -14533,6 +14533,14 @@
       },
       "SeasonConfigurationOut": {
         "properties": {
+          "scoresheet_rules": {
+            "title": "Scoresheet Rules",
+            "type": "string"
+          },
+          "scoresheet_rules_locked": {
+            "title": "Scoresheet Rules Locked",
+            "type": "boolean"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -14632,6 +14640,8 @@
           }
         },
         "required": [
+          "scoresheet_rules",
+          "scoresheet_rules_locked",
           "id",
           "name",
           "competition_type",
@@ -14819,6 +14829,17 @@
       },
       "CreateSeasonIn": {
         "properties": {
+          "scoresheet_rules": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scoresheet Rules"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -15051,6 +15072,17 @@
       },
       "UpdateSeasonConfigurationIn": {
         "properties": {
+          "scoresheet_rules": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scoresheet Rules"
+          },
           "expected_version": {
             "title": "Expected Version",
             "type": "integer"
@@ -15226,6 +15258,17 @@
       },
       "PreviewSeasonConfigurationIn": {
         "properties": {
+          "scoresheet_rules": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scoresheet Rules"
+          },
           "expected_version": {
             "title": "Expected Version",
             "type": "integer"
@@ -22989,6 +23032,75 @@
         "title": "ScoresheetQueuePageOut",
         "type": "object"
       },
+      "CoachPostFoulMarker": {
+        "additionalProperties": false,
+        "properties": {
+          "slot": {
+            "minimum": 1,
+            "title": "Slot",
+            "type": "integer"
+          },
+          "code": {
+            "$ref": "#/components/schemas/FoulCode"
+          },
+          "catalog_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Id"
+          },
+          "mark_style": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/FoulMarkStyle"
+              }
+            ],
+            "default": "plain"
+          },
+          "free_throws": {
+            "anyOf": [
+              {
+                "maximum": 3,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Free Throws"
+          },
+          "cancelled": {
+            "default": false,
+            "title": "Cancelled",
+            "type": "boolean"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "maximum": 5,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period"
+          }
+        },
+        "required": [
+          "slot",
+          "code"
+        ],
+        "title": "CoachPostFoulMarker",
+        "type": "object"
+      },
       "DocumentStatus": {
         "enum": [
           "draft",
@@ -23374,6 +23486,52 @@
         "title": "PlayerEntry",
         "type": "object"
       },
+      "PlayerHeadCoach": {
+        "additionalProperties": false,
+        "properties": {
+          "row": {
+            "maximum": 12,
+            "minimum": 0,
+            "title": "Row",
+            "type": "integer"
+          },
+          "coach_name": {
+            "title": "Coach Name",
+            "type": "string"
+          },
+          "player_name": {
+            "default": "",
+            "title": "Player Name",
+            "type": "string"
+          },
+          "jersey_number": {
+            "default": "",
+            "title": "Jersey Number",
+            "type": "string"
+          },
+          "last_role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "player",
+                  "head_coach"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Role"
+          }
+        },
+        "required": [
+          "row",
+          "coach_name"
+        ],
+        "title": "PlayerHeadCoach",
+        "type": "object"
+      },
       "PostFoulMarker": {
         "additionalProperties": false,
         "description": "A rule marker written in the unboxed column after the last formal foul cell.",
@@ -23710,7 +23868,16 @@
             "type": "string"
           },
           "draft": {
-            "$ref": "#/components/schemas/ScoresheetDocument"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScoresheetDocument"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            ],
+            "title": "Draft"
           },
           "draft_version": {
             "title": "Draft Version",
@@ -24042,6 +24209,16 @@
       "TeamEntry": {
         "additionalProperties": false,
         "properties": {
+          "player_head_coach": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlayerHeadCoach"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "side": {
             "$ref": "#/components/schemas/TeamSide"
           },
@@ -24080,7 +24257,7 @@
           },
           "coach_post_foul_markers": {
             "items": {
-              "$ref": "#/components/schemas/PostFoulMarker"
+              "$ref": "#/components/schemas/CoachPostFoulMarker"
             },
             "title": "Coach Post Foul Markers",
             "type": "array"
@@ -24094,7 +24271,7 @@
           },
           "assistant_coach_post_foul_markers": {
             "items": {
-              "$ref": "#/components/schemas/PostFoulMarker"
+              "$ref": "#/components/schemas/CoachPostFoulMarker"
             },
             "title": "Assistant Coach Post Foul Markers",
             "type": "array"
@@ -24416,6 +24593,11 @@
       },
       "LeaseAcquireIn": {
         "properties": {
+          "rules_capability": {
+            "default": 1,
+            "title": "Rules Capability",
+            "type": "integer"
+          },
           "client_id": {
             "title": "Client Id",
             "type": "string"
@@ -24448,6 +24630,11 @@
       },
       "LeaseCommandIn": {
         "properties": {
+          "rules_capability": {
+            "default": 1,
+            "title": "Rules Capability",
+            "type": "integer"
+          },
           "client_id": {
             "title": "Client Id",
             "type": "string"
@@ -24480,6 +24667,11 @@
       },
       "LeaseForceIn": {
         "properties": {
+          "rules_capability": {
+            "default": 1,
+            "title": "Rules Capability",
+            "type": "integer"
+          },
           "client_id": {
             "title": "Client Id",
             "type": "string"
@@ -24542,6 +24734,11 @@
       },
       "SaveDraftIn": {
         "properties": {
+          "rules_capability": {
+            "default": 1,
+            "title": "Rules Capability",
+            "type": "integer"
+          },
           "expected_version": {
             "title": "Expected Version",
             "type": "integer"
@@ -24592,6 +24789,11 @@
       },
       "ReviewRegionIn": {
         "properties": {
+          "rules_capability": {
+            "default": 1,
+            "title": "Rules Capability",
+            "type": "integer"
+          },
           "expected_version": {
             "title": "Expected Version",
             "type": "integer"
@@ -24657,6 +24859,11 @@
       },
       "ReviewGameContextIn": {
         "properties": {
+          "rules_capability": {
+            "default": 1,
+            "title": "Rules Capability",
+            "type": "integer"
+          },
           "expected_version": {
             "title": "Expected Version",
             "type": "integer"
@@ -24707,6 +24914,11 @@
       },
       "MutationContextIn": {
         "properties": {
+          "rules_capability": {
+            "default": 1,
+            "title": "Rules Capability",
+            "type": "integer"
+          },
           "expected_version": {
             "title": "Expected Version",
             "type": "integer"
@@ -24739,6 +24951,11 @@
       },
       "AcknowledgeWarningsIn": {
         "properties": {
+          "rules_capability": {
+            "default": 1,
+            "title": "Rules Capability",
+            "type": "integer"
+          },
           "expected_version": {
             "title": "Expected Version",
             "type": "integer"
@@ -24779,6 +24996,11 @@
       },
       "RecognitionRetryIn": {
         "properties": {
+          "rules_capability": {
+            "default": 1,
+            "title": "Rules Capability",
+            "type": "integer"
+          },
           "expected_version": {
             "title": "Expected Version",
             "type": "integer"
@@ -24816,6 +25038,11 @@
       },
       "ApplyRecognitionIn": {
         "properties": {
+          "rules_capability": {
+            "default": 1,
+            "title": "Rules Capability",
+            "type": "integer"
+          },
           "expected_version": {
             "title": "Expected Version",
             "type": "integer"

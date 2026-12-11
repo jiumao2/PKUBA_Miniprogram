@@ -31,7 +31,7 @@ from core.models import (
     Season,
 )
 from core.scoresheet_schema_v2 import merge_recognition_result, new_document
-from core.scoresheet_v2.models import ScoresheetDocument
+from core.scoresheet_v2.models import ScoresheetDocument, supported_document
 from core.scoresheet_v2.recognition import (
     PROMPT_VERSION,
     RecognitionImageError,
@@ -41,7 +41,8 @@ from core.scoresheet_v2.recognition import (
 )
 from core.services.inbox_tasks import sync_scoresheet_recognition_tasks
 from core.services.scoresheet_game_context import reviewed_document
-from core.services.scoresheets import _event_locked, _revision_locked
+from core.services.scoresheet_rules import scoresheet_rules_active
+from core.services.scoresheets import _event_locked, _revision_locked, needs_fiba_rules_client
 from core.services.worker_health import touch_worker_heartbeat
 
 RETRY_DELAYS = (30, 30, 30)
@@ -164,8 +165,9 @@ def _recognition_document(sheet: GameScoresheet, run: ScoresheetRecognitionRun) 
     clean = new_document(
         sheet.game_prior_snapshot, sheet.roster_snapshot,
         document_id=str(sheet.id), source=copy.deepcopy(sheet.draft.get("source")),
+        rules_profile=sheet.draft.get("rules_profile", "fiba_2024"),
     )
-    for key in ("id", "revision", "template_id", "rules_profile", "created_at", "updated_at"):
+    for key in ("id", "revision", "template_id", "created_at", "updated_at"):
         clean[key] = copy.deepcopy(sheet.draft[key])
     return clean
 
@@ -415,6 +417,10 @@ def _provider_failure(error: Exception) -> RecognitionAttemptError:
 
 def call_qwen(run: ScoresheetRecognitionRun) -> tuple[dict[str, object], dict[str, object]]:
     try:
+        if not supported_document(run.scoresheet.draft):
+            raise RecognitionAttemptError(
+                "SCORESHEET_RULES_UNSUPPORTED", "无法识别此版本的记录表。", retryable=False
+            )
         document = ScoresheetDocument.model_validate(_recognition_document(run.scoresheet, run))
         prior = document.game_prior
         if prior is None or not prior.team_a.player_names or not prior.team_b.player_names:
@@ -429,6 +435,7 @@ def call_qwen(run: ScoresheetRecognitionRun) -> tuple[dict[str, object], dict[st
                 image_path,
                 rule_path,
                 settings.SCORESHEET_RECOGNITION_UPSCALE_TARGET_PIXELS,
+                profile=document.rules_profile,
             )
     except RecognitionAttemptError:
         raise
@@ -588,6 +595,14 @@ def _complete_success(
         if not _targets_current_document(run, scoresheet):
             _supersede(run)
             return "superseded"
+        if needs_fiba_rules_client(result) and not scoresheet_rules_active():
+            # An older retained worker must never apply these paper marks.
+            run.provider_result = result
+            run.provider_usage = usage
+            run.save(update_fields=["provider_result", "provider_usage"])
+            return _complete_failure(claim, RecognitionAttemptError(
+                "SCORESHEET_RULES_NOT_ACTIVE", "识别结果已保留，新版规则尚未启用。", retryable=False
+            ))
         recognition_state = result.get("recognition")
         recognition_notes = (
             str(recognition_state.get("notes") or "")

@@ -15,6 +15,7 @@ from core.models import (
     DatePeriodCapacityOverride,
     Division,
     Game,
+    GameScoresheet,
     Period,
     PeriodCapacity,
     RescheduleRequest,
@@ -25,6 +26,7 @@ from core.models import (
 )
 from core.services.period_policy import period_deletion_blocker
 from core.services.schedule_capacity import day_type_for_date, season_occupancy_by_slot
+from core.services.scoresheet_rules import scoresheet_rules_active
 from core.services.superadmin_command_lock import lock_superadmin_commands
 
 CODE_PATTERN = re.compile(r"^[a-z0-9]+(?:[-_][a-z0-9]+)*$")
@@ -132,7 +134,27 @@ def _next_division_code(*, gender: str, used_codes: set[str]) -> str:
     return code
 
 
+def _rules_locked(season: Season) -> bool:
+    return season.status != Season.Status.SETUP or GameScoresheet.objects.filter(
+        game__season_id=season.pk,
+    ).exists()
+
+
+def _validate_scoresheet_rules(value: str) -> str:
+    if value == Season.ScoresheetRules.FIBA_2026 and not scoresheet_rules_active():
+        raise SeasonManagementError("SCORESHEET_RULES_NOT_ACTIVE", "新版记录表规则尚未启用。")
+    if value not in Season.ScoresheetRules.values:
+        raise SeasonManagementError("INVALID_SCORESHEET_RULES", "请选择支持的记录表规则。")
+    return value
+
+
 def _normalize_configuration(payload: dict, *, season: Season) -> dict:
+    rules = payload.get("scoresheet_rules")
+    rules = season.scoresheet_rules if rules is None else _validate_scoresheet_rules(rules)
+    if rules != season.scoresheet_rules and _rules_locked(season):
+        raise SeasonManagementError(
+            "SCORESHEET_RULES_LOCKED", "赛季已公开或已有记录表，记录表规则已锁定。",
+        )
     name = _validate_text(str(payload["name"]), "赛季名称", 120)
     competition_type = str(payload["competition_type"])
     if competition_type not in Season.CompetitionType.values:
@@ -340,6 +362,7 @@ def _normalize_configuration(payload: dict, *, season: Season) -> dict:
     return {
         "name": name,
         "competition_type": competition_type,
+        "scoresheet_rules": rules,
         "year": year,
         "starts_on": starts_on,
         "ends_on": ends_on,
@@ -589,6 +612,8 @@ def season_configuration(season: Season) -> dict:
         "id": season.id,
         "name": season.name,
         "competition_type": season.competition_type,
+        "scoresheet_rules": season.scoresheet_rules,
+        "scoresheet_rules_locked": _rules_locked(season),
         "year": season.year,
         "status": season.status,
         "starts_on": season.starts_on,
@@ -730,6 +755,7 @@ def create_season(
     starts_on,
     ends_on,
     template_season_id: UUID | None,
+    scoresheet_rules: str | None = None,
 ) -> Season:
     if competition_type not in Season.CompetitionType.values:
         raise SeasonManagementError("INVALID_COMPETITION_TYPE", "赛事类型无效。")
@@ -752,11 +778,17 @@ def create_season(
         source = Season.objects.select_for_update().filter(id=template_season_id).first()
         if source is None:
             raise SeasonManagementError("TEMPLATE_NOT_FOUND", "配置来源赛季不存在。")
+    if scoresheet_rules is None:
+        scoresheet_rules = (
+            Season.ScoresheetRules.FIBA_2026 if scoresheet_rules_active()
+            else Season.ScoresheetRules.FIBA_2024
+        )
     season = Season.objects.create(
         name=_validate_text(name, "赛季名称", 120),
         competition_type=competition_type,
         year=year,
         status=Season.Status.SETUP,
+        scoresheet_rules=_validate_scoresheet_rules(scoresheet_rules),
         starts_on=starts_on,
         ends_on=ends_on,
     )
@@ -952,6 +984,7 @@ def update_season_configuration(
         family.full_clean()
         family.save()
     season.name = normalized["name"]
+    season.scoresheet_rules = normalized["scoresheet_rules"]
     season.competition_type = normalized["competition_type"]
     season.year = normalized["year"]
     season.starts_on = normalized["starts_on"]
@@ -961,6 +994,7 @@ def update_season_configuration(
         update_fields=[
             "name",
             "competition_type",
+            "scoresheet_rules",
             "year",
             "starts_on",
             "ends_on",

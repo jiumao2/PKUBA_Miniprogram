@@ -60,16 +60,21 @@ def test_activation_only_restricts_seed_final_periods_and_preserves_references(s
     assert Period.objects.get(id=inserted.id).usage == "ADMIN_ONLY"
 
 
+def replay_activation_for_current_app():
+    # Exercise the live application only against its own schema. The other tests
+    # above and below inspect the exact historical migration states directly.
+    executor = MigrationExecutor(connection)
+    leaves = executor.loader.graph.leaf_nodes()
+    executor.migrate([("core", "0049_period_usage_policy")])
+    MigrationExecutor(connection).migrate(leaves)
+
+
 def test_activation_preserves_active_request_reservation_and_game():
     from core.models import Game, Period, RescheduleRequest, SlotReservation
     from core.services.period_policy import progress_block_reason
     from core.tests.factories import reschedule_setup
     from core.tests.test_period_policy import submit
 
-    executor = MigrationExecutor(connection)
-    executor.migrate([("core", "0049_period_usage_policy")])
-    # These models have identical columns in 0049 and 0050; exercise a real
-    # pending request before the activation data migration restricts its target.
     setup = reschedule_setup()
     setup["period"] = Period.objects.get(season=setup["season"], code="P7")
     request, _ = submit(setup)
@@ -80,7 +85,7 @@ def test_activation_preserves_active_request_reservation_and_game():
     ]
     before = [model.objects.values().get(id=identity) for model, identity in targets]
 
-    MigrationExecutor(connection).migrate([("core", "0050_activate_period_usage_policy")])
+    replay_activation_for_current_app()
 
     assert [model.objects.values().get(id=identity) for model, identity in targets] == before
     request = RescheduleRequest.objects.select_related("target_period").get(id=request.id)
@@ -116,7 +121,6 @@ def test_activation_rejects_stale_page_preview_and_save_without_writes():
     from core.tests.test_admin_api import login_admin
     from core.tests.test_season_management import _update_payload
 
-    MigrationExecutor(connection).migrate([("core", "0049_period_usage_policy")])
     setup = reschedule_setup()
     season = setup["season"]
     client = Client(enforce_csrf_checks=True)
@@ -134,7 +138,7 @@ def test_activation_rejects_stale_page_preview_and_save_without_writes():
     assert preview.status_code == 200
     payload.update(maintenance_confirmed=True, impact_hash=preview.json()["impact_hash"])
 
-    MigrationExecutor(connection).migrate([("core", "0050_activate_period_usage_policy")])
+    replay_activation_for_current_app()
     before = (
         Season.objects.values().get(id=season.id),
         list(Period.objects.filter(season=season).order_by("id").values()),

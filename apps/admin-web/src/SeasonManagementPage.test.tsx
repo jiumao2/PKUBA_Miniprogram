@@ -12,6 +12,8 @@ import { SeasonManagementPage } from "./SeasonManagementPage";
 type AdminClient = ReturnType<typeof createAdminClient>;
 
 const historical: SeasonConfiguration = {
+  scoresheet_rules: "fiba_2024",
+  scoresheet_rules_locked: true,
   id: "10000000-0000-0000-0000-000000000001",
   name: "北大杯",
   competition_type: "PKU_CUP",

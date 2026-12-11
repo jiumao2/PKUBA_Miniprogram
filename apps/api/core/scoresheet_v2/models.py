@@ -107,6 +107,16 @@ class Header(StrictModel):
     umpire_2: str = ""
 
 
+SCORESHEET_VERSIONS = ("1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0")
+
+
+def supported_document(value: dict) -> bool:
+    return (
+        value.get("rules_profile", RuleProfileId.FIBA_2024) in tuple(RuleProfileId)
+        and value.get("schema_version", "1.4.0") in SCORESHEET_VERSIONS
+    )
+
+
 class FoulEntry(StrictModel):
     slot: int = Field(ge=1, le=5)
     code: FoulCode
@@ -128,6 +138,11 @@ class PostFoulMarker(FoulEntry):
     """A rule marker written in the unboxed column after the last formal foul cell."""
 
     slot: int = Field(ge=1, le=2)
+
+
+class CoachPostFoulMarker(PostFoulMarker):
+    # Additional delegation markers share the unboxed space on the paper.
+    slot: int = Field(ge=1)
 
 
 class PlayerEntry(StrictModel):
@@ -173,16 +188,28 @@ class TeamFoulPeriod(StrictModel):
     count: int = Field(ge=0, le=4)
 
 
+class PlayerHeadCoach(StrictModel):
+    # The recorded identity is local to this paper form. Recheck it after a row change.
+    row: int = Field(ge=0, le=12)
+    coach_name: str
+    player_name: str = ""
+    jersey_number: str = ""
+    last_role: Literal["player", "head_coach"] | None = None
+
+
 class TeamEntry(StrictModel):
+    player_head_coach: PlayerHeadCoach | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     side: TeamSide
     name: str = ""
     players: list[PlayerEntry] = Field(default_factory=list)
     timeouts: list[TimeoutEntry] = Field(default_factory=list)
     team_fouls: list[TeamFoulPeriod] = Field(default_factory=list)
     coach_fouls: list[FoulEntry] = Field(default_factory=list)
-    coach_post_foul_markers: list[PostFoulMarker] = Field(default_factory=list)
+    coach_post_foul_markers: list[CoachPostFoulMarker] = Field(default_factory=list)
     assistant_coach_fouls: list[FoulEntry] = Field(default_factory=list)
-    assistant_coach_post_foul_markers: list[PostFoulMarker] = Field(default_factory=list)
+    assistant_coach_post_foul_markers: list[CoachPostFoulMarker] = Field(default_factory=list)
     head_coach: str = ""
     assistant_coach: str = ""
 
@@ -205,13 +232,15 @@ class TeamEntry(StrictModel):
             slot = item.get("slot") if isinstance(item, dict) else getattr(item, "slot", None)
             if isinstance(slot, int) and slot > 3:
                 changed = True
-                target_slot = min(2, slot - 3)
-                if target_slot in occupied:
-                    continue
+                target_slot = slot - 3
                 payload = (
                     item.model_dump(mode="json") if isinstance(item, BaseModel) else dict(item)
                 )
                 payload["slot"] = target_slot
+                if target_slot in occupied:
+                    if payload not in migrated:
+                        raise ValueError("conflicting legacy and explicit coach post-foul markers")
+                    continue
                 migrated.append(payload)
                 occupied.add(target_slot)
             else:

@@ -87,8 +87,11 @@ def image_file(name: str = "scoresheet.jpg") -> SimpleUploadedFile:
     return SimpleUploadedFile(name, content.getvalue(), content_type="image/jpeg")
 
 
-def create_scoresheet(*, include_bench=False):
+def create_scoresheet(*, include_bench=False, rules_profile="fiba_2024"):
     setup = reschedule_setup()
+    season = setup["games"][0].season
+    season.scoresheet_rules = rules_profile
+    season.save(update_fields=["scoresheet_rules"])
     setup["ordinary_admin"] = setup["admin"]
     setup["admin"] = setup["superadmin"]
     game = setup["games"][0]
@@ -2382,7 +2385,7 @@ def test_recognition_capability_and_removed_stop_endpoint(tmp_path):
         "configured": False,
         "provider": "QWEN",
         "model": "qwen4-max",
-        "prompt_version": "scoresheet-2026-08-24-v25-cn",
+        "prompt_version": "scoresheet-2026-12-11-v26-cn",
         "max_attempts": 4,
         "retry_delays_seconds": [30, 30, 30],
     }
@@ -2451,7 +2454,7 @@ def test_qwen_request_uses_strict_private_contract_and_audits_image(tmp_path, mo
 
     assert failure.value.code == "PROVIDER_SCHEMA_INVALID"
     assert hashlib.sha256(SYSTEM_PROMPT.encode()).hexdigest() == (
-        "ad8bd0f20d5b0d18496187555d3ad7d7559b734cac08cca1612a56e9e50b8586"
+        "d06652502954344f56f949e922209ed06b1f266b8f7df2eb6e33065ef4bb3eb0"
     )
     assert captured["model"] == model
     assert captured["client"]["timeout"] == 180
