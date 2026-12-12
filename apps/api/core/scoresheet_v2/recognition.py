@@ -7,13 +7,14 @@ import hashlib
 import io
 import json
 import math
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, Self
 
 from PIL import Image, ImageOps
-from pydantic import BaseModel, ConfigDict, Field, create_model, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model, model_validator
 
 from .models import (
     MANUAL_TABLE_PERSONNEL_RUN_ID,
@@ -42,7 +43,7 @@ from .models import (
     TimeoutEntry,
 )
 
-PROMPT_VERSION = "scoresheet-2026-12-11-v26-cn"
+PROMPT_VERSION = "scoresheet-2026-12-11-v27-cn"
 QWEN_DATA_URI_MAX_BYTES = 20_000_000
 QWEN_WEBP_MAX_LONG_EDGE = 3840
 QWEN_WEBP_MAX_SHORT_EDGE = 2160
@@ -52,7 +53,7 @@ JPEG_MAX_QUALITY = 95
 FOUL_TEXT_2024 = "犯规使用简洁ASCII文本：队员犯规格可用P/T/U/D/GD/F；教练员和助理教练员犯规格可用C/B/D/GD/F；正式格后附加标记可用D/GD/F。P/T/U/D/C/B均可不带后缀、带罚球数字1/2/3，或带抵消标记c；数字与c不能同时出现。Pc中的c与P位于同一基线，不存在P2c。"
 FOUL_TEXT_2026 = """犯规使用ASCII文本。逐格辨认字母，再看这些字母周围是否有手画的圈。印刷方格的边框不算圈。带圈表示该犯规计入比赛取消资格（GD）的累计判定。只按实际笔迹转录，不根据规则补圈或去圈。
 
-队员栏：不带圈的T是第2类技术犯规，输出T；带圈的T是第1类技术犯规，输出(T)。DI不带圈，输出DI；FL带圈，输出(FL)。P和D按纸面字母填写。教练栏：带圈的C、B、BD分别输出(C)、(B)、(BD)；不带圈的BD输出BD，它是附加标记，不计入教练的GD累计。GD和F按原位置填写。罚球数字1/2/3或抵消标记c紧跟记号，带圈时写在右括号之后，例如T1、(T)1、(FL)2、DIc。数字与c不能同时出现。圈记看不清，或原表写法不在可选记号中时，保留position，令mark为null，并在recognition_notes中注明能辨认的字母和后缀。"""
+队员栏：不带圈的T是第2类技术犯规，输出T；带圈的T是第1类技术犯规，输出(T)。DI不带圈，输出DI；FL带圈，输出(FL)。P和D按纸面字母填写。教练栏：带圈的C、B、BD分别输出(C)、(B)、(BD)；不带圈的BD输出BD，它是附加标记，不计入教练的GD累计。GD和F按原位置填写。罚球数字1/2/3或抵消标记c紧跟记号，带圈时写在右括号之后，例如T1、(T)1、(FL)2、DIc。数字与c不能同时出现。若纸上记号清晰但不在本赛季选项中，只在 recognition_notes 中照录原记号和格位。"""
 
 SYSTEM_PROMPT = """【任务与输出边界】
 你是FIBA 2024纸质手写篮球记录表转录器，严格输出符合给定JSON Schema的JSON。只输出实际填写的球员行和事件，空白行不要输出。无法可靠转录
@@ -78,7 +79,7 @@ SYSTEM_PROMPT = """【任务与输出边界】
 全队犯规区每一节会有4个格子，按照从左到右的顺序使用。每一格内大X表示该格已使用，双横线“=”表示该格未使用，需要正确区分“X”和“=”这两个符号，注意x只会在一个格子中标记，双横线可能会一笔连续跨越多个格子，可以通过是否连笔来判断符号。你需要统计每一节比赛格子的使用数量（X的数量）。全队犯规区左上、右上、左下、右下依次为第1,2,3,4节的全队犯规格。
 
 队员有5个正式犯规格，教练员和助理教练员各有3个；穿过剩余格的横线表示未使用不是犯规。写在正式格后的附加标记使用后续position表示。
-GD按纸面实际位置填写，既可在正式格内，也可在最后一个正式格之后。只转录纸上已有的标记，不根据犯规组合补写GD。犯规记号无法辨认时，保留position，令mark为null，并在recognition_notes中写明球队、行和格位。
+GD按纸面实际位置填写，既可在正式格内，也可在最后一个正式格之后。只转录纸上已有的标记，不根据犯规组合补写GD。
 """ + FOUL_TEXT_2024 + """
 整行横线后接斜线表示删除剩余空白队员行，不是球员、号码或犯规。
 
@@ -447,7 +448,7 @@ def build_payload_model(
             ),
         ),
         mark=(
-            player_token | None,
+            player_token,
             Field(description="所选规则档案允许的纸面犯规标记。"),
         ),
     )
@@ -463,7 +464,7 @@ def build_payload_model(
             ),
         ),
         mark=(
-            coach_token | None,
+            coach_token,
             Field(description="所选规则档案允许的纸面犯规标记。"),
         ),
     )
@@ -782,38 +783,43 @@ def validate_provider_payload(
 ) -> tuple[BaseModel, list[RecognitionIssue]]:
     source = copy.deepcopy(normalize_provider_payload(payload))
     sanitized = sanitize_unknown_player_names(source, prior)
-    # Keep the original letters and position as evidence if a provider emits a
-    # token outside its schema. In particular, an old U does not imply DI or FL.
-    uncertain = []
-    for index, side in enumerate(("team_a", "team_b")):
-        team = sanitized.get(side)
-        if not isinstance(team, dict):
-            continue
-        players = team.get("players")
-        rows = [
-            (p, "RecognizedPlayerFoul", f"players/row/{p.get('row')}")
-            for p in players if isinstance(p, dict)
-        ] if isinstance(players, list) else []
-        rows.extend((team.get(role), "RecognizedCoachFoul", role)
-                    for role in ("head_coach", "assistant_coach"))
-        for row, definition, segment in rows:
-            if not isinstance(row, dict) or not isinstance(row.get("fouls"), list):
-                continue
-            field = context.schema["$defs"][definition]["properties"]["mark"]
-            allowed = field["anyOf"][0]["enum"]
-            for mark in row["fouls"]:
-                if not isinstance(mark, dict):
-                    continue
-                raw = mark.get("mark")
-                if isinstance(raw, str) and raw not in allowed:
-                    path = f"/teams/{index}/{segment}/fouls/position/{mark.get('position')}"
-                    uncertain.append(RecognitionIssue(
-                        code="UNSUPPORTED_PAPER_MARK", path=path, observed=raw,
-                        message="原表记号不属于本赛季选项，请对照原图核实。",
-                    ))
-                    mark["mark"] = None
     normalized, issues = normalize_running_score_payload(sanitized)
-    return context.payload_model.model_validate(normalized), [*issues, *uncertain]
+    try:
+        return context.payload_model.model_validate(normalized), issues
+    except ValidationError as exc:
+        # A legible off-profile mark belongs in the notes. Preserve it only if
+        # the rest of the response, including its paper position, validated.
+        misplaced = []
+        notes = []
+        for error in exc.errors(include_url=False):
+            token = error["input"]
+            if (
+                error["type"] != "literal_error"
+                or not isinstance(token, str)
+                or not re.fullmatch(r"(?:[A-Z]{1,2}|\([A-Z]{1,2}\))[123c]?", token)
+            ):
+                raise
+            match error["loc"]:
+                case (side, "players", index, "fouls", cell_index, "mark"):
+                    row = normalized[side]["players"][index]
+                    if "row" not in row:
+                        raise
+                    label = f"队员第{row['row']}行"
+                case (side, ("head_coach" | "assistant_coach") as role, "fouls", cell_index, "mark"):
+                    row = normalized[side][role]
+                    label = "主教练" if role == "head_coach" else "助理教练"
+                case _:
+                    raise
+            cell = row["fouls"][cell_index]
+            team_label = "A队" if side == "team_a" else "B队"
+            notes.append(f"{team_label}{label}第{cell['position']}格：{token}。")
+            misplaced.append((row["fouls"], cell))
+        for fouls, cell in misplaced:
+            fouls.remove(cell)
+        normalized["recognition_notes"] = " ".join(
+            part for part in [normalized["recognition_notes"], *notes] if part
+        )
+        return context.payload_model.model_validate(normalized), issues
 
 
 def sanitize_unknown_player_names(
@@ -908,9 +914,6 @@ def _fouls(
     post: list[PostFoulMarker] = []
     for entry in sorted(entries, key=lambda value: value.position):
         position = int(entry.position)
-        if entry.mark is None:
-            problems.append(f"{path}/position/{position}")
-            continue
         try:
             if position <= formal_limit:
                 formal.append(

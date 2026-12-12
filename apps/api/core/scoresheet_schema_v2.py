@@ -917,7 +917,12 @@ def _computed(document: ScoresheetDocument, roster_snapshot: dict[str, Any]) -> 
     return {"team_totals": totals, "period_totals": dict(periods), "player_points": player_points}
 
 
-def validate_document(document: dict[str, Any], roster_snapshot: dict[str, Any]) -> dict[str, Any]:
+def validate_document(
+    document: dict[str, Any],
+    roster_snapshot: dict[str, Any],
+    *,
+    check_disqualification: bool = True,
+) -> dict[str, Any]:
     from django.conf import settings
 
     try:
@@ -935,7 +940,7 @@ def validate_document(document: dict[str, Any], roster_snapshot: dict[str, Any])
         }
         return {"errors": [issue], "warnings": [], "computed": {}}
     rule_path = settings.BASE_DIR / "core" / "assets" / "scoresheet" / "rule_profiles.json"
-    report = validate_v2_document(model, rule_path)
+    report = validate_v2_document(model, rule_path, check_disqualification=check_disqualification)
     rows = [_target_issue(issue) for issue in report.issues]
     return {
         "errors": [row for row in rows if row["severity"] == "ERROR"],

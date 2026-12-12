@@ -497,6 +497,10 @@ def needs_fiba_rules_client(draft: dict) -> bool:
             fouls = legacy.get("fouls", []) if isinstance(legacy, dict) else []
             if in_grid_marker(team.get(key, fouls), 3):
                 return True
+        # The previous application can only deserialize two unboxed coach markers.
+        for key in ("coach_post_foul_markers", "assistant_coach_post_foul_markers"):
+            if any(marker["slot"] > 2 for marker in team.get(key) or []):
+                return True
         if any(in_grid_marker(player.get("fouls"), 5) for player in team.get("players", [])):
             return True
     return False

@@ -998,7 +998,7 @@ def review_game_context_endpoint(
             operation="scoresheet.game-context.review",
             fingerprint={
                 "scoresheet_id": scoresheet_id,
-                "payload": payload.model_dump(mode="json"),
+                "payload": payload.model_dump(mode="json", exclude={"rules_capability"}),
             },
             command=command,
         )
@@ -1103,7 +1103,7 @@ def publish_scoresheet_endpoint(
             operation="scoresheet.publish",
             fingerprint={
                 "scoresheet_id": scoresheet_id,
-                "payload": payload.model_dump(mode="json"),
+                "payload": payload.model_dump(mode="json", exclude={"rules_capability"}),
             },
             command=command,
         )

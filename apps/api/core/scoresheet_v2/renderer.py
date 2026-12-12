@@ -67,6 +67,7 @@ def _line(
     width: float = 1.0,
     *,
     field_id: str = "",
+    svg_cap: str = "round",
 ) -> Primitive:
     return {
         "type": "line",
@@ -76,6 +77,7 @@ def _line(
         "y2": y2,
         "width": width,
         "field_id": field_id,
+        "svg_cap": svg_cap,
     }
 
 
@@ -368,13 +370,17 @@ def _team_primitives(
                 )
 
         fouls_by_slot = {foul.slot: foul for foul in player.fouls}
+        last_foul_slot = max(fouls_by_slot, default=0)
         for slot, (x1, x2) in enumerate(columns["fouls"], start=1):
-            foul_id = f"{prefix}.foul.{slot}"
             foul = fouls_by_slot.get(slot)
             if foul:
-                result.extend(_foul_primitives(foul, x1, x2, center_y, foul_id))
-            elif slot > len(player.fouls):
-                result.append(_line(x1 + 1.2, center_y, x2 - 1.2, center_y, 0.85, field_id=foul_id))
+                result.extend(_foul_primitives(foul, x1, x2, center_y, f"{prefix}.foul.{slot}"))
+            elif slot == last_foul_slot + 1:
+                edges = columns["foul_closure_edges"]
+                result.append(_line(
+                    edges[slot - 1], center_y, edges[-1], center_y, 1.1,
+                    field_id=f"{prefix}.foul.unused", svg_cap="butt",
+                ))
 
         post_x1, post_x2 = columns["post_foul"]
         result.extend(
@@ -713,7 +719,7 @@ def render_svg(document: ScoresheetDocument) -> str:
             elements.append(
                 f'<line data-field-id="{field}" x1="{primitive["x1"]}" y1="{primitive["y1"]}" '
                 f'x2="{primitive["x2"]}" y2="{primitive["y2"]}" stroke="{INK}" '
-                f'stroke-width="{primitive["width"]}" stroke-linecap="round" />'
+                f'stroke-width="{primitive["width"]}" stroke-linecap="{primitive["svg_cap"]}" />'
             )
         elif primitive["type"] == "circle":
             elements.append(

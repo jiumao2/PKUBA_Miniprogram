@@ -158,6 +158,8 @@ def describe_recognition_problem(document: ScoresheetDocument, path: str) -> str
 def validate_document(
     document: ScoresheetDocument,
     rule_profiles_path: Path,
+    *,
+    check_disqualification: bool = True,
 ) -> ValidationReport:
     issues: list[ValidationIssue] = []
     profiles = json.loads(rule_profiles_path.read_text(encoding="utf-8"))
@@ -262,7 +264,8 @@ def validate_document(
     for side in (TeamSide.A, TeamSide.B):
         team = teams[side]
         team_index = 0 if side == TeamSide.A else 1
-        issues.extend(disqualification_issues(team, team_index, document.rules_profile))
+        if check_disqualification:
+            issues.extend(disqualification_issues(team, team_index, document.rules_profile))
         if not team.name.strip():
             issues.append(
                 _issue(

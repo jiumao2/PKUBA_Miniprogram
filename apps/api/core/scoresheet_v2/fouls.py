@@ -58,13 +58,24 @@ def disqualification_issues(team: TeamEntry, index: int, profile: RuleProfileId)
             )
         )
 
-    def check(row, required, path, title):
-        actual = [pos for pos, mark in sorted(row.items()) if mark.code == "GD"]
-        if required is not None:
-            for pos, entry in row.items():
-                if pos > required and entry.code not in {"D", "F", "GD"}:
-                    error("FOUL_AFTER_GD", path, f"{title}第 {pos} 格在取消资格后仍记录了犯规。")
-        for pos, entry in row.items():
+    def check(row, required, path, title, player_row=None):
+        ordered = sorted(row.items())
+        actual = [pos for pos, mark in ordered if mark.code == "GD"]
+        cutoff, marker = required, "GD"
+        for pos, entry in ordered:
+            if player_row is not None and entry.code in {"D", "GD"} and (
+                cutoff is None or pos <= cutoff
+            ):
+                cutoff, marker = pos, entry.code
+            if cutoff is not None and pos > cutoff and entry.code not in {"D", "F", "GD"}:
+                issue_path = (
+                    f"{base}/players/row/{player_row}/fouls/position/{pos}"
+                    if player_row is not None else path
+                )
+                error(
+                    f"FOUL_AFTER_{marker}", issue_path,
+                    f"{title}第 {pos} 格在 {marker} 取消资格后仍记录了犯规，请核对原图。",
+                )
             if entry.code == "F" and (pos - 1 not in row or row[pos - 1].code not in {"D", "F"}):
                 error("F_POSITION_INVALID", path, f"{title}第 {pos} 格的 F 应填写在 D 后的余格。")
         if actual != ([] if required is None else [required]):
@@ -77,13 +88,14 @@ def disqualification_issues(team: TeamEntry, index: int, profile: RuleProfileId)
             )
             error("GD_POSITION_INVALID", path, title + detail)
 
-    def individual(row, qualifiers, path, title, *, player):
+    def individual(row, qualifiers, path, title, player_row=None):
         for end in range(1, len(qualifiers) + 1):
             current = qualifiers[:end]
-            if _disqualified(current if player else [], [] if player else current):
-                check(row, current[-1][0] + 1, path, title)
+            players, coaches = (current, []) if player_row is not None else ([], current)
+            if _disqualified(players, coaches):
+                check(row, current[-1][0] + 1, path, title, player_row)
                 return
-        check(row, None, path, title)
+        check(row, None, path, title, player_row)
 
     def supplementary(row, path, title):
         for pos, mark in row.items():
@@ -119,7 +131,6 @@ def disqualification_issues(team: TeamEntry, index: int, profile: RuleProfileId)
         _qualifiers(assistant, profile, player=False),
         f"{base}/assistant_coach_fouls",
         "助理教练员",
-        player=False,
     )
     supplementary(coach, coach_path, "主教练")
     supplementary(assistant, f"{base}/assistant_coach_fouls", "助理教练员")
@@ -159,9 +170,9 @@ def disqualification_issues(team: TeamEntry, index: int, profile: RuleProfileId)
     for item in rows:
         if item is not linked:
             player, row, qualifiers, path = item
-            individual(row, qualifiers, path, f"第 {player.row} 行队员", player=True)
+            individual(row, qualifiers, path, f"第 {player.row} 行队员", player.row)
     if not linked:
-        individual(coach, coach_q, coach_path, "主教练", player=False)
+        individual(coach, coach_q, coach_path, "主教练")
         return issues
 
     player, row, player_q, player_path = linked
@@ -188,6 +199,7 @@ def disqualification_issues(team: TeamEntry, index: int, profile: RuleProfileId)
         player_q[-1][0] + 1 if last == "player" else None,
         player_path,
         f"第 {player.row} 行队员",
+        player.row,
     )
     check(coach, coach_q[-1][0] + 1 if last == "head_coach" else None, coach_path, "主教练")
     return issues
