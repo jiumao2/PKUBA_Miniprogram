@@ -1,3 +1,5 @@
+import ruleProfiles from "./rule_profiles.json";
+
 export const SCORESHEET_REGIONS = [
   "SOURCE_GAME",
   "TEAM_A",
@@ -35,39 +37,56 @@ export type FoulEditorGroup = "player" | "coach" | "post_foul";
 export type FoulSuffix = "" | "1" | "2" | "3" | "c";
 
 export interface FoulEditorOption {
-  code: string;
+  code: FoulCode;
   catalogId: string;
   markStyle: "plain" | "circled";
   allowedSuffixes: FoulSuffix[];
 }
 
-const FIBA_2024_FOUL_OPTIONS: Record<FoulEditorGroup, FoulEditorOption[]> = {
-  player: [
-    { code: "P", catalogId: "player.personal", markStyle: "plain", allowedSuffixes: ["", "1", "2", "3", "c"] },
-    { code: "T", catalogId: "player.technical", markStyle: "plain", allowedSuffixes: ["", "1", "2", "3", "c"] },
-    { code: "U", catalogId: "player.unsportsmanlike", markStyle: "plain", allowedSuffixes: ["", "1", "2", "3", "c"] },
-    { code: "D", catalogId: "player.disqualifying", markStyle: "plain", allowedSuffixes: ["", "1", "2", "3", "c"] },
-  ],
-  coach: [
-    { code: "C", catalogId: "coach.personal_technical", markStyle: "plain", allowedSuffixes: ["", "1", "2", "3", "c"] },
-    { code: "B", catalogId: "coach.bench_technical", markStyle: "plain", allowedSuffixes: ["", "1", "2", "3", "c"] },
-    { code: "D", catalogId: "coach.disqualifying", markStyle: "plain", allowedSuffixes: ["", "1", "2", "3", "c"] },
-    { code: "F", catalogId: "system.fighting_remainder", markStyle: "plain", allowedSuffixes: [""] },
-  ],
-  post_foul: [
-    { code: "D", catalogId: "system.post_disqualifying", markStyle: "plain", allowedSuffixes: ["", "1", "2", "3", "c"] },
-    { code: "GD", catalogId: "system.game_disqualification", markStyle: "plain", allowedSuffixes: [""] },
-    { code: "F", catalogId: "system.fighting_remainder", markStyle: "plain", allowedSuffixes: [""] },
-  ],
-};
-
-/** Current FIBA 2024 foul catalogue shared by the web and miniapp editors. */
-export function fiba2024FoulEditorOptions(group: FoulEditorGroup): FoulEditorOption[] {
-  return FIBA_2024_FOUL_OPTIONS[group].map((option) => ({
-    ...option,
-    allowedSuffixes: [...option.allowedSuffixes],
-  }));
+export function supportsScoresheetRules(draft: { rules_profile?: string; schema_version?: string }): boolean {
+  return ["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0"].includes(draft.schema_version ?? "1.4.0")
+    && Object.hasOwn(ruleProfiles, draft.rules_profile ?? "fiba_2024");
 }
+
+export function foulEditorOptions(profile: RuleProfileId, group: FoulEditorGroup, row?: "player" | "coach", displacedCoachFoul = false): FoulEditorOption[] {
+  return (ruleProfiles[profile]?.foul_markings ?? [])
+    .filter((item) => item.editor_groups.includes(group)
+      && !(row === "player" && ["B", "C", "BD"].includes(item.code))
+      && (group !== "post_foul" || item.style !== "circled" || displacedCoachFoul))
+    .map((item) => ({
+      code: item.code as FoulCode,
+      catalogId: item.id,
+      markStyle: item.style as FoulMarkStyle,
+      allowedSuffixes: [...item.allowed_suffixes] as FoulSuffix[],
+    }));
+}
+
+export function playerFoulOptionsForSlot(profile: RuleProfileId, fouls: FoulEntry[], slot: number): FoulEditorOption[] {
+  const options = foulEditorOptions(profile, "player");
+  const disqualified = fouls.some((entry) => entry.slot < slot && (entry.code === "D" || entry.code === "GD"));
+  return disqualified ? options.filter(({ code }) => code === "D" || code === "GD" || code === "F") : options;
+}
+
+export function hasSupplementaryBD(entries: FoulEntry[]): boolean {
+  return entries.some((item) => item.code === "BD" && (item.mark_style ?? "plain") === "plain");
+}
+
+export function coachPostSlots(formal: FoulEntry[], post: FoulEntry[] = []): number[] {
+  const occupied = post.map((entry) => entry.slot);
+  const next = hasSupplementaryBD([...formal, ...post]) ? post.length + 1 : 0;
+  return [...new Set([1, 2, ...occupied, ...(next > 2 ? [next] : [])])].sort((a, b) => a - b);
+}
+
+export function foulMarkLabel(code: string, style?: FoulMarkStyle, suffix = ""): string {
+  const label = code + suffix;
+  return style === "circled" ? `(${label})` : label;
+}
+
+export function fiba2024FoulEditorOptions(group: FoulEditorGroup): FoulEditorOption[] {
+  return foulEditorOptions("fiba_2024", group);
+}
+
+export { ruleProfiles };
 
 export const REGION_LABELS: Record<ScoresheetRegion, string> = {
   SOURCE_GAME: "原图与比赛信息",
@@ -164,7 +183,34 @@ export interface TeamFoulPeriod {
   count: number;
 }
 
+export interface PlayerHeadCoach {
+  row: number;
+  coach_name: string;
+  player_name: string;
+  jersey_number: string;
+  last_role: "player" | "head_coach" | null;
+}
+
+export function headCoachCandidates(team: TeamEntry, profile: RuleProfileId): PlayerEntry[] {
+  const modern = profile === "fiba_2026";
+  const style = modern ? "circled" : "plain";
+  const coach = [...team.coach_fouls, ...(team.coach_post_foul_markers ?? [])].filter(
+    (f) => (f.mark_style ?? "plain") === style && (["C", "B", ...(modern ? ["BD"] : [])].includes(f.code)),
+  );
+  if (coach.length < 2 && !coach.some((f) => f.code === "C")) return [];
+  return team.players.filter((p) => p.fouls.some((f) =>
+    (f.mark_style ?? "plain") === style && (f.code === "T" || f.code === (modern ? "FL" : "U"))));
+}
+
+export function confirmHeadCoach(team: TeamEntry, row: number): PlayerHeadCoach | null {
+  if (row < 0) return null;
+  const player = team.players.find((p) => p.row === row);
+  return { row, coach_name: team.head_coach, player_name: player?.name ?? "",
+    jersey_number: player?.jersey_number ?? "", last_role: null };
+}
+
 export interface TeamEntry {
+  player_head_coach?: PlayerHeadCoach | null;
   side: TeamSide;
   name: string;
   players: PlayerEntry[];
@@ -572,6 +618,11 @@ export function semanticScoresheetPath(path: string, document?: ScoresheetDocume
     const teamIndex = Number(parts[1]);
     const side = teamIndex === 1 ? "B" : "A";
     const team = document?.teams[teamIndex];
+    const cell = path.match(/^\/teams\/[01]\/(players\/row\/(\d+)|head_coach|assistant_coach)\/fouls\/position\/(\d+)$/);
+    if (cell) {
+      const person = cell[2] ? `第 ${cell[2]} 行队员` : cell[1] === "head_coach" ? "主教练" : "助理教练员";
+      return `${side} 队${person}第 ${cell[3]} 个犯规格`;
+    }
     if (parts[2] === "players") {
       const playerIndex = Number(parts[3]);
       const row = team?.players[playerIndex]?.row ?? playerIndex + 1;

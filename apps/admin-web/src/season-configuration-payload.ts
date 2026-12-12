@@ -13,6 +13,7 @@ export function buildSeasonConfigurationPayload(
     expected_version: configuration.version,
     name: configuration.name,
     competition_type: configuration.competition_type,
+    scoresheet_rules: configuration.scoresheet_rules,
     year: configuration.year,
     starts_on: configuration.starts_on,
     ends_on: configuration.ends_on,

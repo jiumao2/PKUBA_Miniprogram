@@ -774,7 +774,7 @@ export function createPkubaClient(baseUrl = "", request: RequestAdapter = browse
     ) =>
       send<ScoresheetLeaseResponse>(
         `/api/v1/scoresheets/${scoresheetId}/lease`,
-        json("POST", { client_id: clientId, surface, lease_token: leaseToken }, token),
+        json("POST", { rules_capability: 2, client_id: clientId, surface, lease_token: leaseToken }, token),
       ),
     heartbeatScoresheetLease: (
       scoresheetId: string,
@@ -787,7 +787,7 @@ export function createPkubaClient(baseUrl = "", request: RequestAdapter = browse
         `/api/v1/scoresheets/${scoresheetId}/lease/heartbeat`,
         json(
           "POST",
-          { lease_token: leaseToken, client_id: clientId, surface },
+          { rules_capability: 2, lease_token: leaseToken, client_id: clientId, surface },
           token,
         ),
       ),
@@ -802,7 +802,7 @@ export function createPkubaClient(baseUrl = "", request: RequestAdapter = browse
         `/api/v1/scoresheets/${scoresheetId}/lease/release`,
         json(
           "POST",
-          { lease_token: leaseToken, client_id: clientId, surface },
+          { rules_capability: 2, lease_token: leaseToken, client_id: clientId, surface },
           token,
         ),
       ),
@@ -817,6 +817,7 @@ export function createPkubaClient(baseUrl = "", request: RequestAdapter = browse
         json(
           "POST",
           {
+            rules_capability: 2,
             client_id: clientId,
             surface,
             confirmed: true,
@@ -839,6 +840,7 @@ export function createPkubaClient(baseUrl = "", request: RequestAdapter = browse
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
+          rules_capability: 2,
           ...context,
           changes,
           change_type: options.changeType ?? "FIELD_EDIT",
@@ -854,7 +856,7 @@ export function createPkubaClient(baseUrl = "", request: RequestAdapter = browse
     ) =>
       send<ScoresheetDetail>(
         `/api/v1/scoresheets/${scoresheetId}/regions/${region}/review`,
-        json("POST", { ...context, reviewed }, token),
+        json("POST", { ...context, rules_capability: 2, reviewed }, token),
       ),
     reviewScoresheetGameContext: (
       scoresheetId: string,
@@ -864,7 +866,7 @@ export function createPkubaClient(baseUrl = "", request: RequestAdapter = browse
       token: string,
       idempotencyKey: string,
     ) => send<ScoresheetDetail>(`/api/v1/scoresheets/${scoresheetId}/game-context/review`,
-      json("POST", { ...context, review_token: reviewToken, confirmed: true,
+      json("POST", { ...context, rules_capability: 2, review_token: reviewToken, confirmed: true,
         player_mappings: playerMappings }, token, idempotencyKey)),
     validateScoresheet: (
       scoresheetId: string,
@@ -873,7 +875,7 @@ export function createPkubaClient(baseUrl = "", request: RequestAdapter = browse
     ) =>
       send<ScoresheetDetail>(
         `/api/v1/scoresheets/${scoresheetId}/validate`,
-        json("POST", context, token),
+        json("POST", { ...context, rules_capability: 2 }, token),
       ),
     acknowledgeScoresheetWarnings: (
       scoresheetId: string,
@@ -883,7 +885,7 @@ export function createPkubaClient(baseUrl = "", request: RequestAdapter = browse
     ) =>
       send<ScoresheetDetail>(
         `/api/v1/scoresheets/${scoresheetId}/warnings/acknowledge`,
-        json("POST", { ...context, warning_ids: warningIds }, token),
+        json("POST", { ...context, rules_capability: 2, warning_ids: warningIds }, token),
       ),
     publishScoresheet: (
       scoresheetId: string,
@@ -893,7 +895,7 @@ export function createPkubaClient(baseUrl = "", request: RequestAdapter = browse
     ) =>
       send<ScoresheetDetail>(
         `/api/v1/scoresheets/${scoresheetId}/publish`,
-        json("POST", context, token, idempotencyKey),
+        json("POST", { ...context, rules_capability: 2 }, token, idempotencyKey),
       ),
     retryScoresheetRecognition: (
       scoresheetId: string,
@@ -903,7 +905,7 @@ export function createPkubaClient(baseUrl = "", request: RequestAdapter = browse
     ) =>
       send<Record<string, unknown>>(
         `/api/v1/scoresheets/${scoresheetId}/recognition/retry`,
-        json("POST", context, token, idempotencyKey),
+        json("POST", { ...context, rules_capability: 2 }, token, idempotencyKey),
       ),
     getScoresheetRecognitionCapabilities: (token: string) =>
       send<ScoresheetRecognitionCapability>(
@@ -2220,7 +2222,7 @@ export function createAdminClient(baseUrl = "", onUnauthorized?: () => void) {
         await fetchAdmin(`/api/v1/scoresheets/${scoresheetId}/lease`, {
           method: "POST",
           headers: { "Content-Type": "application/json", ...csrfHeaders() },
-          body: JSON.stringify({
+          body: JSON.stringify({ rules_capability: 2,
             client_id: clientId,
             surface,
             lease_token: leaseToken,
@@ -2238,7 +2240,7 @@ export function createAdminClient(baseUrl = "", onUnauthorized?: () => void) {
         await fetchAdmin(`/api/v1/scoresheets/${scoresheetId}/lease/heartbeat`, {
           method: "POST",
           headers: { "Content-Type": "application/json", ...csrfHeaders() },
-          body: JSON.stringify({
+          body: JSON.stringify({ rules_capability: 2,
             lease_token: leaseToken,
             client_id: clientId,
             surface,
@@ -2255,7 +2257,7 @@ export function createAdminClient(baseUrl = "", onUnauthorized?: () => void) {
         await fetchAdmin(`/api/v1/scoresheets/${scoresheetId}/lease/release`, {
           method: "POST",
           headers: { "Content-Type": "application/json", ...csrfHeaders() },
-          body: JSON.stringify({
+          body: JSON.stringify({ rules_capability: 2,
             lease_token: leaseToken,
             client_id: clientId,
             surface,
@@ -2272,7 +2274,7 @@ export function createAdminClient(baseUrl = "", onUnauthorized?: () => void) {
         await fetchAdmin(`/api/v1/scoresheets/${scoresheetId}/lease/force`, {
           method: "POST",
           headers: { "Content-Type": "application/json", ...csrfHeaders() },
-          body: JSON.stringify({
+          body: JSON.stringify({ rules_capability: 2,
             client_id: clientId,
             surface,
             confirmed: true,
@@ -2290,7 +2292,7 @@ export function createAdminClient(baseUrl = "", onUnauthorized?: () => void) {
         await fetchAdmin(`/api/v1/scoresheets/${scoresheetId}/draft`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json", ...csrfHeaders() },
-          body: JSON.stringify({
+          body: JSON.stringify({ rules_capability: 2,
             ...context,
             changes,
             change_type: options.changeType ?? "FIELD_EDIT",
@@ -2308,7 +2310,7 @@ export function createAdminClient(baseUrl = "", onUnauthorized?: () => void) {
         await fetchAdmin(`/api/v1/scoresheets/${scoresheetId}/regions/${region}/review`, {
           method: "POST",
           headers: { "Content-Type": "application/json", ...csrfHeaders() },
-          body: JSON.stringify({ ...context, reviewed }),
+          body: JSON.stringify({ rules_capability: 2, ...context, reviewed }),
         }),
       ),
     reviewScoresheetGameContext: async (
@@ -2322,7 +2324,7 @@ export function createAdminClient(baseUrl = "", onUnauthorized?: () => void) {
         method: "POST",
         headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey,
           ...csrfHeaders() },
-        body: JSON.stringify({ ...context, review_token: reviewToken,
+        body: JSON.stringify({ rules_capability: 2, ...context, review_token: reviewToken,
           confirmed: true, player_mappings: playerMappings }),
       }),
     ),
@@ -2334,7 +2336,7 @@ export function createAdminClient(baseUrl = "", onUnauthorized?: () => void) {
         await fetchAdmin(`/api/v1/scoresheets/${scoresheetId}/validate`, {
           method: "POST",
           headers: { "Content-Type": "application/json", ...csrfHeaders() },
-          body: JSON.stringify(context),
+          body: JSON.stringify({ ...context, rules_capability: 2 }),
         }),
       ),
     acknowledgeScoresheetWarnings: async (
@@ -2346,7 +2348,7 @@ export function createAdminClient(baseUrl = "", onUnauthorized?: () => void) {
         await fetchAdmin(`/api/v1/scoresheets/${scoresheetId}/warnings/acknowledge`, {
           method: "POST",
           headers: { "Content-Type": "application/json", ...csrfHeaders() },
-          body: JSON.stringify({ ...context, warning_ids: warningIds }),
+          body: JSON.stringify({ rules_capability: 2, ...context, warning_ids: warningIds }),
         }),
       ),
     publishScoresheet: async (
@@ -2362,7 +2364,7 @@ export function createAdminClient(baseUrl = "", onUnauthorized?: () => void) {
             "Idempotency-Key": idempotencyKey,
             ...csrfHeaders(),
           },
-          body: JSON.stringify(context),
+          body: JSON.stringify({ ...context, rules_capability: 2 }),
         }),
       ),
     getScoresheetRecognitionCapabilities: async () =>

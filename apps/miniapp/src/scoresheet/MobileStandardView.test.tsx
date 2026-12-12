@@ -6,7 +6,7 @@ import React, { useState } from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ScoresheetDocument, TeamEntry } from "@pkuba/scoresheet-domain";
+import { emptyPlayer, type ScoresheetDocument, type TeamEntry } from "@pkuba/scoresheet-domain";
 import { MobileStandardView } from "./MobileStandardView";
 const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "MobileStandardView.css"), "utf8");
 
@@ -15,7 +15,7 @@ vi.mock("@tarojs/components", () => ({
   Text: ({ children, className }: any) => <span className={className}>{children}</span>,
   Button: ({ children, className, disabled, onClick }: any) => <button className={className} disabled={disabled} onClick={onClick}>{children}</button>,
   Input: ({ value, disabled, onInput }: any) => <input value={value} disabled={disabled} onInput={(event: any) => onInput?.({ detail: { value: event.target.value } })} onChange={() => {}} />,
-  Picker: ({ children, disabled }: any) => <div data-disabled={disabled}>{children}</div>,
+  Picker: ({ children, disabled, range }: any) => <div data-disabled={disabled} data-range={JSON.stringify(range)}>{children}</div>,
   Switch: ({ checked, disabled }: any) => <input type="checkbox" checked={checked} disabled={disabled} readOnly />,
   RootPortal: ({ children }: any) => <>{children}</>,
   ScrollView: ({ children, className, scrollY }: any) => <div data-scroll-view data-scroll-y={scrollY} className={className}>{children}</div>,
@@ -38,6 +38,25 @@ function draft(): ScoresheetDocument {
 }
 
 describe("shared Mini scoresheet drawer", () => {
+  it.each(["D", "GD"] as const)("keeps the original mark after %s visible for correction and excludes ordinary fouls from the picker", (marker) => {
+    const document = draft();
+    document.rules_profile = "fiba_2026";
+    const mark = { free_throws: null, cancelled: false, period: null };
+    document.teams[0].players = [{ ...emptyPlayer(1), fouls: [{ ...mark, slot: 1, code: marker }, { ...mark, slot: 2, code: "P" }] }];
+    const onChange = vi.fn();
+    const { container } = render(<MobileStandardView document={document} step="TEAM_A" readOnly={false} issues={[]} selectedScoreId="" onSelectScore={vi.fn()} onChange={onChange} />);
+    fireEvent.click(container.querySelector("#team-A-player-1")!);
+    fireEvent.click(within(container.querySelector<HTMLElement>(".player-foul-editor")!).getByRole("button", { name: "P" }));
+    const picker = screen.getByText("代码与下标").closest<HTMLElement>("[data-range]")!;
+    expect(picker).toHaveTextContent("P");
+    const options = JSON.parse(picker.dataset.range!) as string[];
+    expect(options).toContain("空");
+    expect(options).toContain("F");
+    expect(options.some((label) => /P|T|DI|FL/.test(label))).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "清空此格" }));
+    expect(onChange.mock.lastCall?.[0].teams[0].players[0].fouls).toEqual([{ ...mark, slot: 1, code: marker }]);
+  });
+
   it("keeps padding on its inner View while long player content, input and close remain usable", () => {
     function Editor() {
       const [document, setDocument] = useState(draft);

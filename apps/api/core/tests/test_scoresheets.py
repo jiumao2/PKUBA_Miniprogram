@@ -1018,6 +1018,58 @@ def test_publish_does_not_require_region_reviews_and_keeps_field_change_log(tmp_
     assert publication.publication_number == 1
 
 
+@pytest.mark.parametrize(
+    "marker, prefix, corrected_tail, counted",
+    [
+        ("D", [{"slot": 1, "code": "D"}], [{"slot": n, "code": "F"} for n in range(2, 6)], 1),
+        ("GD", [
+            {"slot": 1, "code": "T", "mark_style": "circled"},
+            {"slot": 2, "code": "FL", "mark_style": "circled"},
+            {"slot": 3, "code": "GD"},
+        ], [], 2),
+    ],
+)
+def test_correcting_a_foul_after_disqualification_allows_publication(
+    tmp_path, settings, marker, prefix, corrected_tail, counted
+):
+    settings.MEDIA_ROOT = tmp_path
+    setup, game, players, _, sheet = create_scoresheet(rules_profile="fiba_2026")
+    actor = setup["admin"]
+    context = {
+        "scoresheet_id": sheet.id, "actor": actor, "lease_token": obtain_lease(sheet, actor),
+        "client_id": "web-1", "surface": ScoresheetEditLease.Surface.WEB,
+    }
+    draft = valid_document(sheet)
+    slot = len(prefix) + 1
+    draft["teams"][0]["players"][0]["fouls"] = [*prefix, {"slot": slot, "code": "P"}]
+    sheet = save_draft_changes(
+        **context, expected_version=sheet.draft_version, changes=[{"path": "/", "value": draft}]
+    )
+    sheet = validate_scoresheet(**context, expected_version=sheet.draft_version)
+    assert sheet.status == GameScoresheet.Status.DRAFT
+    assert [e["code"] for e in sheet.validation_report["errors"]] == [f"FOUL_AFTER_{marker}"]
+    with pytest.raises(ScoresheetError) as rejected:
+        publish_scoresheet(**context, expected_version=sheet.draft_version)
+    assert (rejected.value.status, rejected.value.code) == (409, "VALIDATION_ERRORS")
+    assert not sheet.publications.exists()
+    game.refresh_from_db()
+    assert game.status == Game.Status.SCHEDULED
+
+    sheet = save_draft_changes(
+        **context, expected_version=sheet.draft_version,
+        changes=[{"path": "/teams/0/players/0/fouls", "value": prefix + corrected_tail}],
+    )
+    sheet = validate_scoresheet(**context, expected_version=sheet.draft_version)
+    assert sheet.status == GameScoresheet.Status.READY
+    acknowledge_warnings(
+        **context, expected_version=sheet.draft_version,
+        warning_ids=[w["id"] for w in sheet.validation_report["warnings"]],
+    )
+    publication = publish_scoresheet(**context, expected_version=sheet.draft_version)
+    stat = publication.player_stats.get(roster_player=players["A"])
+    assert stat.personal_fouls == counted
+
+
 def test_publish_endpoint_replays_same_idempotency_key(tmp_path):
     with override_settings(MEDIA_ROOT=tmp_path):
         setup, _, _, _, scoresheet = create_scoresheet()

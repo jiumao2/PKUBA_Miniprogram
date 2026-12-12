@@ -1,9 +1,13 @@
 import { Button, Image, Picker, Text, View } from "@tarojs/components";
 import Taro, { useDidShow } from "@tarojs/taro";
-import { useMemo, useState } from "react";
-import { ApiError, type HomeDashboard, type Season } from "@pkuba/api-client";
+import { useMemo, useRef, useState } from "react";
+import { ApiError, type HomeDashboard } from "@pkuba/api-client";
 
-import logoUrl from "../../assets/pkuba-logo.png";
+import brushNumerals from "../../assets/brush-numerals.png";
+import brushRule from "../../assets/brush-rule.png";
+import freshmanWordmark from "../../assets/cup-freshman.png";
+import pkuWordmark from "../../assets/cup-pku.png";
+import weimingLake from "../../assets/weiming-lake.png";
 import { api } from "../../api";
 import { GameTimeline } from "../../components/game-timeline";
 import { navigateToOnce, switchToScheduleDate } from "../../navigation";
@@ -11,6 +15,7 @@ import { gameDetailRoute } from "../../routes";
 import { usePublicPageShare } from "../../sharing";
 import { formatDate } from "../../format";
 import { setTabBarHidden, syncTabBar } from "../../tabbar";
+import { SeasonHonors } from "./season-honors";
 import {
   buildSeasonCalendar,
   calendarRangeOptions,
@@ -43,11 +48,48 @@ function describeHomeLoadFailure(reason: unknown): HomeLoadNotice {
   };
 }
 
+function SeasonMasthead({ season }: { season?: HomeDashboard["season"] }) {
+  const year = String(season?.year ?? "");
+  const name = season?.name ?? "";
+  // The admin form can include the same year in the cup name. Set it only once.
+  const match = name.match(/^(\d{4})\s*(年?)\s*(新生杯|北大杯)$/);
+  const datedCup = match?.[1] === year ? match : null;
+  const cup = datedCup?.[3] ?? name;
+  const wordmark = cup === "新生杯" ? freshmanWordmark : cup === "北大杯" ? pkuWordmark : null;
+  return (
+    <View className="hero">
+      <Image className="hero-landscape" src={weimingLake} mode="aspectFit" aria-label="北大篮协 PKUBA·1997" />
+      <View className="hero-copy">
+        <View className="hero-year" aria-hidden={!!datedCup}>
+          {!datedCup && <Text className="hero-transcript">{year}</Text>}
+          {/* The ten digits share one vertical strip so the year works without a device font. */}
+          {Array.from(year, (digit, index) => (
+            <View className="hero-digit" key={index} aria-hidden>
+              <Image
+                className="hero-numerals"
+                src={brushNumerals}
+                mode="scaleToFill"
+                style={{ top: `${-100 * Number(digit)}%` }}
+              />
+            </View>
+          ))}
+          {datedCup?.[2] && <Text className="hero-year-suffix">{datedCup[2]}</Text>}
+        </View>
+        <Text className={`hero-title${wordmark ? " hero-transcript" : ""}`}>{name}</Text>
+        {wordmark && <Image className="hero-wordmark" src={wordmark} mode="aspectFit" aria-hidden />}
+        {name && <Image className="hero-rule" src={brushRule} mode="aspectFit" aria-hidden />}
+      </View>
+    </View>
+  );
+}
+
 export default function HomePage() {
-  const [season, setSeason] = useState<Season | null>(null);
+  const requestId = useRef(0);
   const [dashboard, setDashboard] = useState<HomeDashboard | null>(null);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<HomeLoadNotice | null>(null);
+  const season = dashboard?.season;
+  const honors = dashboard?.honors ?? [];
 
   usePublicPageShare({
     title: season?.name ? `${season.name} · PKUBA` : "PKUBA 北大篮球赛事",
@@ -55,42 +97,37 @@ export default function HomePage() {
   });
 
   useDidShow(() => {
+    const id = ++requestId.current;
     setTabBarHidden(false);
     syncTabBar(0);
     setLoading(true);
+    setDashboard(null);
     setNotice(null);
-    Promise.all([api.getCurrentSeason(), api.getHomeDashboard()])
-      .then(([currentSeason, currentDashboard]) => {
-        setSeason(currentSeason);
-        setDashboard(currentDashboard);
+    api.getHomeDashboard()
+      .then(async (home) => {
+        // Older servers return the season metadata separately.
+        const season = home.season ?? await api.getCurrentSeason();
+        if (id === requestId.current) setDashboard({ ...home, season });
       })
-      .catch((reason: unknown) => setNotice(describeHomeLoadFailure(reason)))
-      .finally(() => setLoading(false));
-
+      .catch((reason: unknown) => {
+        if (id === requestId.current) setNotice(describeHomeLoadFailure(reason));
+      })
+      .finally(() => {
+        if (id === requestId.current) setLoading(false);
+      });
   });
 
   return (
     <View className="page home-page">
-      <View className="hero">
-        <View className="hero-copy">
-          <Text className="hero-year">{season?.year ?? ""}</Text>
-          <Text className="hero-title">{season?.name ?? ""}</Text>
-          <View className="hero-rule"><View className="hero-rule-accent" /></View>
-        </View>
-        <Image
-          className="association-logo"
-          src={logoUrl}
-          mode="aspectFit"
-          aria-label="北大篮协 PKUBA·1997"
-        />
-      </View>
+      <SeasonMasthead season={season} />
 
       {loading && <State title="正在加载" />}
       {notice && <State title={notice.title} detail={notice.detail} />}
-      {!loading && !notice && dashboard && (
+      {!!honors.length && <SeasonHonors divisions={honors} />}
+      {!loading && !notice && dashboard && dashboard.mode !== "HONORS" && (
         <>
           {dashboard.daily_game_counts.some((day) => day.game_count > 0) && (
-            <GameDensity dashboard={dashboard} season={season} />
+            <GameDensity dashboard={dashboard} />
           )}
           <Matchday
             dashboard={dashboard}
@@ -103,7 +140,8 @@ export default function HomePage() {
   );
 }
 
-function GameDensity({ dashboard, season }: { dashboard: HomeDashboard; season: Season | null }) {
+function GameDensity({ dashboard }: { dashboard: HomeDashboard }) {
+  const season = dashboard.season;
   const [range, setRange] = useState<CalendarRange>("all");
   const days = dashboard.daily_game_counts;
   const today = localDateKey(new Date());

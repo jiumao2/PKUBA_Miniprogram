@@ -470,6 +470,7 @@ export function SeasonManagementPage({
       <div className="season-section-heading"><div><h2>赛季信息</h2></div></div>
       <div className="season-core-grid">
         <label className="season-name-field">赛季名称<input disabled={!editable} value={draft.name} onChange={(event) => markChanged({ ...draft, name: event.target.value })} /></label>
+        <label>记录表规则<select disabled={!editable || draft.scoresheet_rules_locked} value={draft.scoresheet_rules} onChange={(event) => markChanged({ ...draft, scoresheet_rules: event.target.value })}><option value="fiba_2024">FIBA 2024</option><option value="fiba_2026">FIBA 2026</option></select></label>
         <label>赛事类型<select disabled={!editable} value={draft.competition_type} onChange={(event) => markChanged({ ...draft, competition_type: event.target.value })}><option value="PKU_CUP">北大杯</option><option value="FRESHMAN_CUP">新生杯</option></select></label>
         <label>赛季年份<input disabled={!editable} min="1" step="1" type="number" value={draft.year} onChange={(event) => markChanged({ ...draft, year: Number(event.target.value) })} /></label>
         <label>计划开始日期<input disabled={!editable} type="date" value={draft.starts_on} onChange={(event) => markChanged({ ...draft, starts_on: event.target.value })} /><small>用于模板和日历的默认范围，不限制特殊日期比赛。</small></label>
@@ -671,6 +672,7 @@ function CreateSeasonDialog({ client, seasons, onClose, onCreated }: {
     starts_on: `${defaultYear}-03-01`,
     ends_on: `${defaultYear}-05-31`,
     template_season_id: null,
+    scoresheet_rules: "fiba_2026",
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -686,6 +688,7 @@ function CreateSeasonDialog({ client, seasons, onClose, onCreated }: {
       <p className="dialog-detail">新赛季只复制排期元信息，不复制球队、赛程、身份或比分。</p>
       <form className="season-create-form" onSubmit={(event) => void submit(event)}>
         <label className="wide">赛季名称<input autoFocus required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
+        <label>记录表规则<select value={form.scoresheet_rules ?? "fiba_2026"} onChange={(event) => setForm({ ...form, scoresheet_rules: event.target.value })}><option value="fiba_2024">FIBA 2024</option><option value="fiba_2026">FIBA 2026</option></select></label>
         <label>赛事类型<select value={form.competition_type} onChange={(event) => setForm({ ...form, competition_type: event.target.value })}><option value="PKU_CUP">北大杯</option><option value="FRESHMAN_CUP">新生杯</option></select></label>
         <label>赛季年份<input min="1" step="1" required type="number" value={form.year} onChange={(event) => setForm({ ...form, year: Number(event.target.value) })} /></label>
         <label>开始日期<input required type="date" value={form.starts_on} onChange={(event) => setForm({ ...form, starts_on: event.target.value })} /></label>

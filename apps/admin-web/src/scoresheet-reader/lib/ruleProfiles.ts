@@ -1,5 +1,4 @@
-import ruleProfilesJson from '../../../shared/rule_profiles.json';
-import { fiba2024FoulEditorOptions } from '@pkuba/scoresheet-domain';
+import { ruleProfiles as catalog, foulEditorOptions as sharedFoulEditorOptions, foulMarkLabel } from '@pkuba/scoresheet-domain';
 import type { FoulCode, FoulMarkStyle, RuleProfileId } from '../types';
 
 export type FoulEditorGroup = 'player' | 'coach' | 'post_foul';
@@ -29,48 +28,23 @@ export interface FoulEditorOption {
   allowedSuffixes: FoulSuffix[];
 }
 
-const ruleProfiles = ruleProfilesJson as Record<RuleProfileId, RuleProfileDefinition>;
+const ruleProfiles = catalog as Record<RuleProfileId, RuleProfileDefinition>;
 
 export function ruleProfileLabel(profileId: RuleProfileId): string {
-  return ruleProfiles[profileId].label;
+  return ruleProfiles[profileId]?.label ?? profileId;
 }
 
 export function foulEditorOptions(
   profileId: RuleProfileId,
   group: FoulEditorGroup,
+  row?: "player" | "coach",
+  displacedCoachFoul = false,
 ): FoulEditorOption[] {
-  if (profileId === 'fiba_2024') {
-    return fiba2024FoulEditorOptions(group).map((option) => ({
-      code: option.code as FoulCode,
-      catalogId: option.catalogId,
-      markStyle: option.markStyle,
-      allowedSuffixes: option.allowedSuffixes,
-    }));
-  }
-  const options: FoulEditorOption[] = [];
-  for (const marking of ruleProfiles[profileId].foul_markings) {
-    if (!marking.editor_groups.includes(group)) continue;
-    const existing = options.find(
-      (option) => option.code === marking.code && option.markStyle === marking.style,
-    );
-    if (existing) {
-      for (const suffix of marking.allowed_suffixes) {
-        if (!existing.allowedSuffixes.includes(suffix)) existing.allowedSuffixes.push(suffix);
-      }
-      continue;
-    }
-    options.push({
-      code: marking.code,
-      catalogId: marking.id,
-      markStyle: marking.style,
-      allowedSuffixes: [...marking.allowed_suffixes],
-    });
-  }
-  return options;
+  return sharedFoulEditorOptions(profileId, group, row, displacedCoachFoul);
 }
 
 export function foulOptionLabel(options: FoulEditorOption[]): string {
-  return options.map((option) => option.code).join(' / ');
+  return options.map((option) => foulMarkLabel(option.code, option.markStyle)).join(' / ');
 }
 
 export function ruleProfileAllowsFoulMarking(
@@ -80,7 +54,7 @@ export function ruleProfileAllowsFoulMarking(
   subject?: FoulSubject,
   suffix?: FoulSuffix,
 ): boolean {
-  return ruleProfiles[profileId].foul_markings.some(
+  return (ruleProfiles[profileId]?.foul_markings ?? []).some(
     (marking) => marking.code === code
       && marking.style === markStyle
       && (subject === undefined || marking.subjects.includes(subject))

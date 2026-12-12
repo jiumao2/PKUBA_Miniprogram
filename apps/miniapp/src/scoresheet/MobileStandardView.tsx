@@ -13,13 +13,20 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   deepCloneDocument,
   emptyPlayer,
-  fiba2024FoulEditorOptions,
+  confirmHeadCoach,
+  foulEditorOptions,
+  foulMarkLabel,
+  headCoachCandidates,
+  coachPostSlots,
+  hasSupplementaryBD,
+  type RuleProfileId,
   isOrderedFoulSlotEnabled,
   isOrderedPostFoulSlotEnabled,
   isValidJerseyNumber,
   OFFICIAL_LABELS,
   OFFICIAL_ROLES,
   periodScore,
+  playerFoulOptionsForSlot,
   removeScoreCell,
   SCORE_BLOCKS,
   scoreGridRow,
@@ -32,6 +39,7 @@ import {
   TIMEOUT_SCOPE_LABELS,
   TIMEOUT_SLOT_COUNTS,
   timeoutMinute,
+  type FoulEditorOption,
   type FoulEntry,
   type GamePeriod,
   type PlayerEntry,
@@ -92,7 +100,7 @@ export function MobileStandardView({
 }: MobileStandardViewProps) {
   const stepIssues = issues.filter((issue) => regionsForStep(step).includes(issue.region));
   const issueHeader = step !== "RUNNING_SCORE" && step !== "PUBLISH" && stepIssues.length > 0
-    ? <StepIssues document={document} issues={stepIssues} onLocate={onLocateIssue} />
+    ? <StepIssues document={document} issues={stepIssues} onLocate={onLocateIssue} onChange={onChange} readOnly={readOnly} />
     : null;
 
   if (step === "SOURCE_GAME") {
@@ -121,17 +129,36 @@ function regionsForStep(step: MobileStepKey): ScoresheetRegion[] {
   return [step];
 }
 
-function StepIssues({ document, issues, onLocate }: {
+function StepIssues({ document, issues, onLocate, onChange, readOnly }: {
+  onChange: MobileStandardViewProps["onChange"];
+  readOnly: boolean;
   document: ScoresheetDocument;
   issues: MobileScoresheetIssue[];
   onLocate?: (anchor: string) => void;
 }) {
   const first = issues[0];
+  const unreadable = issues.find((issue) =>
+    /\/fouls\/position\/\d+$/.test(issue.path) && document.recognition?.problem_paths.includes(issue.path));
+  async function confirmBlank() {
+    if (readOnly || !unreadable) return;
+    const approved = await Taro.showModal({
+      title: "核对原始记录表", content: `${semanticScoresheetPath(unreadable.path, document)}在原图中确实为空？`,
+      confirmText: "确认为空",
+    });
+    if (approved.confirm) onChange(mutateScoresheet(document, (draft) => {
+      if (!draft.recognition) return;
+      draft.recognition.problem_paths = draft.recognition.problem_paths.filter((p) => p !== unreadable.path);
+      draft.recognition.issues = draft.recognition.issues?.filter((issue) => issue.path !== unreadable.path);
+    }), true);
+  }
   return (
-    <View className="step-issues" onClick={() => onLocate?.(issueAnchor(first, document))}>
-      <View><Text>{issues.length} 处问题</Text><Text>{semanticScoresheetPath(first.path, document)}：{first.message}</Text></View>
-      <Text>定位</Text>
-    </View>
+    <>
+      <View className="step-issues" onClick={() => onLocate?.(issueAnchor(first, document))}>
+        <View><Text>{issues.length} 处问题</Text><Text>{semanticScoresheetPath(first.path, document)}：{first.message}</Text></View>
+        <Text>定位</Text>
+      </View>
+      {unreadable && !readOnly && <Button onClick={confirmBlank}>核实原图为空格</Button>}
+    </>
   );
 }
 
@@ -176,6 +203,8 @@ function GameEditor({ document, readOnly, onChange, issues }: Pick<MobileStandar
 
 function TeamEditor({ document, side, readOnly, onChange, issues }: Pick<MobileStandardViewProps, "document" | "readOnly" | "onChange" | "issues"> & { side: TeamSide }) {
   const team = teamBySide(document, side);
+  const profile = document.rules_profile ?? "fiba_2024";
+  const candidates = headCoachCandidates(team, profile);
   const players = compactRoster(document, side);
   const [playerRow, setPlayerRowNumber] = useState<number | null>(null);
   const priorNames = priorPlayerNames(document, side);
@@ -213,7 +242,19 @@ function TeamEditor({ document, side, readOnly, onChange, issues }: Pick<MobileS
       </View>
 
       <View id={`team-${side}-coaches`}>
+        {candidates.length > 0 && <View className="coach-editor">
+          <Picker mode="selector" disabled={readOnly} range={["请选择", "均非同一人", ...candidates.map((p) => `第 ${p.row} 行 · ${p.name} ${p.jersey_number}`)]}
+            value={team.player_head_coach?.row === 0 ? 1 : Math.max(0, candidates.findIndex((p) => p.row === team.player_head_coach?.row) + (team.player_head_coach?.row ? 2 : 0))}
+            onChange={(event) => { const i = Number(event.detail.value); updateTeam((t) => { t.player_head_coach = confirmHeadCoach(t, i === 0 ? -1 : i === 1 ? 0 : candidates[i - 2].row); }, true); }}>
+            <View className="drawer-choice"><Text>主教练是否兼任相关队员</Text><Text>{team.player_head_coach?.row === 0 ? "均非同一人" : team.player_head_coach?.player_name || "请选择"}</Text></View>
+          </Picker>
+          {Boolean(team.player_head_coach?.row) && <Picker mode="selector" disabled={readOnly} range={["按犯规顺序判定", "队员", "主教练"]} value={team.player_head_coach?.last_role === "player" ? 1 : team.player_head_coach?.last_role === "head_coach" ? 2 : 0}
+            onChange={(event) => updateTeam((t) => { if (t.player_head_coach) t.player_head_coach.last_role = [null, "player", "head_coach"][Number(event.detail.value)] as "player" | "head_coach" | null; }, true)}>
+            <View className="drawer-choice"><Text>最后触发 GD 的身份</Text><Text>{team.player_head_coach?.last_role === "player" ? "队员" : team.player_head_coach?.last_role === "head_coach" ? "主教练" : "按犯规顺序判定"}</Text></View>
+          </Picker>}
+        </View>}
         <CoachEditor
+          profile={profile}
           disabled={readOnly}
           fouls={team.coach_fouls}
           label="教练员"
@@ -223,6 +264,7 @@ function TeamEditor({ document, side, readOnly, onChange, issues }: Pick<MobileS
           onUpdate={(fouls, postFouls) => updateTeam((draftTeam) => { draftTeam.coach_fouls = fouls; draftTeam.coach_post_foul_markers = postFouls; }, true)}
         />
         <CoachEditor
+          profile={profile}
           disabled={readOnly}
           fouls={team.assistant_coach_fouls}
           label="助理教练员"
@@ -246,6 +288,7 @@ function TeamEditor({ document, side, readOnly, onChange, issues }: Pick<MobileS
       </View>
       {playerRow !== null && (
         <PlayerDrawer
+          profile={profile}
           disabled={readOnly}
           player={players[playerRow - 1]}
           priorNames={priorNames}
@@ -288,7 +331,8 @@ function TimeoutCell({ scope, slot, minute, disabled, invalid, onChange }: {
   );
 }
 
-function CoachEditor({ label, name, fouls, postFouls, disabled, onName, onUpdate }: {
+function CoachEditor({ profile, label, name, fouls, postFouls, disabled, onName, onUpdate }: {
+  profile: RuleProfileId;
   label: string;
   name: string;
   fouls: FoulEntry[];
@@ -297,24 +341,27 @@ function CoachEditor({ label, name, fouls, postFouls, disabled, onName, onUpdate
   onName: (name: string) => void;
   onUpdate: (fouls: FoulEntry[], postFouls: FoulEntry[]) => void;
 }) {
+  const options = foulEditorOptions(profile, "coach");
+  const postOptions = foulEditorOptions(profile, "post_foul", "coach", hasSupplementaryBD([...fouls, ...postFouls]));
   return (
     <View className="coach-editor">
       <LabeledInput disabled={disabled} label={label} onChange={onName} value={name} />
       <View className="foul-row">
         <Text>犯规</Text>
         {Array.from({ length: 3 }, (_, index) => index + 1).map((slot) => (
-          <FoulCell disabled={disabled || !isOrderedFoulSlotEnabled(fouls, slot)} group="coach" key={slot} slot={slot} value={fouls.find((entry) => entry.slot === slot)} onChange={(entry) => { const next = setOrderedFormalFoul(fouls, postFouls, slot, entry); onUpdate(next.formalEntries, next.postEntries); }} />
+          <FoulCell options={options} disabled={disabled || !isOrderedFoulSlotEnabled(fouls, slot)} key={slot} slot={slot} value={fouls.find((entry) => entry.slot === slot)} onChange={(entry) => { const next = setOrderedFormalFoul(fouls, postFouls, slot, entry); onUpdate(next.formalEntries, next.postEntries); }} />
         ))}
         <Text className="post-foul-label">附加</Text>
-        {[1, 2].map((slot) => (
-          <FoulCell disabled={disabled || !isOrderedPostFoulSlotEnabled(fouls, postFouls, 3, slot)} group="post" key={slot} slot={slot} value={postFouls.find((entry) => entry.slot === slot)} onChange={(entry) => onUpdate(fouls, setOrderedPostFoul(fouls, postFouls, 3, slot, entry))} />
+        {coachPostSlots(fouls, postFouls).map((slot) => (
+          <FoulCell options={postOptions} disabled={disabled || !isOrderedPostFoulSlotEnabled(fouls, postFouls, 3, slot)} key={slot} slot={slot} value={postFouls.find((entry) => entry.slot === slot)} onChange={(entry) => onUpdate(fouls, setOrderedPostFoul(fouls, postFouls, 3, slot, entry))} />
         ))}
       </View>
     </View>
   );
 }
 
-function PlayerDrawer({ player, priorNames, disabled, onChange, onClose }: {
+function PlayerDrawer({ profile, player, priorNames, disabled, onChange, onClose }: {
+  profile: RuleProfileId;
   player: PlayerEntry;
   priorNames: string[];
   disabled: boolean;
@@ -354,13 +401,13 @@ function PlayerDrawer({ player, priorNames, disabled, onChange, onClose }: {
         <Text>犯规格</Text>
         <View className="foul-row">
           {[1, 2, 3, 4, 5].map((slot) => (
-            <FoulCell disabled={disabled || !isOrderedFoulSlotEnabled(player.fouls, slot)} group="player" key={slot} slot={slot} value={player.fouls.find((entry) => entry.slot === slot)} onChange={(entry) => { const next = setOrderedFormalFoul(player.fouls, player.post_foul_markers, slot, entry); onChange({ ...player, fouls: next.formalEntries, post_foul_markers: next.postEntries }, true); }} />
+            <FoulCell options={playerFoulOptionsForSlot(profile, player.fouls, slot)} disabled={disabled || !isOrderedFoulSlotEnabled(player.fouls, slot)} key={slot} slot={slot} value={player.fouls.find((entry) => entry.slot === slot)} onChange={(entry) => { const next = setOrderedFormalFoul(player.fouls, player.post_foul_markers, slot, entry); onChange({ ...player, fouls: next.formalEntries, post_foul_markers: next.postEntries }, true); }} />
           ))}
         </View>
         <Text>附加标记</Text>
         <View className="foul-row">
           {[1, 2].map((slot) => (
-            <FoulCell disabled={disabled || !isOrderedPostFoulSlotEnabled(player.fouls, player.post_foul_markers, 5, slot)} group="post" key={slot} slot={slot} value={player.post_foul_markers.find((entry) => entry.slot === slot)} onChange={(entry) => onChange({ ...player, post_foul_markers: setOrderedPostFoul(player.fouls, player.post_foul_markers, 5, slot, entry) }, true)} />
+            <FoulCell options={foulEditorOptions(profile, "post_foul", "player")} disabled={disabled || !isOrderedPostFoulSlotEnabled(player.fouls, player.post_foul_markers, 5, slot)} key={slot} slot={slot} value={player.post_foul_markers.find((entry) => entry.slot === slot)} onChange={(entry) => onChange({ ...player, post_foul_markers: setOrderedPostFoul(player.fouls, player.post_foul_markers, 5, slot, entry) }, true)} />
           ))}
         </View>
       </View>
@@ -370,15 +417,15 @@ function PlayerDrawer({ player, priorNames, disabled, onChange, onClose }: {
   );
 }
 
-function FoulCell({ group, slot, value, disabled = false, onChange }: {
-  group: "player" | "coach" | "post";
+function FoulCell({ options, slot, value, disabled = false, onChange }: {
+  options: FoulEditorOption[];
   slot: number;
   value?: FoulEntry;
   disabled?: boolean;
   onChange: (value: FoulEntry | null) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const choices = foulChoices(group);
+  const choices = foulChoices(options);
   const periods: Array<GamePeriod | null> = [null, 1, 2, 3, 4, 5];
   const periodLabels = ["不填写", "第 1 节", "第 2 节", "第 3 节", "第 4 节", "决胜期"];
   const label = foulLabel(value);
@@ -684,12 +731,12 @@ function Drawer({ title, onClose, children }: { title: string; onClose: () => vo
 
 const SUBSCRIPT: Record<string, string> = { "1": "₁", "2": "₂", "3": "₃", c: "c" };
 
-function foulChoices(group: "player" | "coach" | "post") {
+function foulChoices(options: FoulEditorOption[]) {
   const result: Array<{ label: string; value: Omit<FoulEntry, "slot" | "period"> | null }> = [{ label: "空", value: null }];
-  for (const option of fiba2024FoulEditorOptions(group === "post" ? "post_foul" : group)) {
+  for (const option of options) {
     for (const suffix of option.allowedSuffixes) {
       result.push({
-        label: `${option.code}${SUBSCRIPT[suffix] ?? ""}`,
+        label: foulMarkLabel(option.code, option.markStyle, SUBSCRIPT[suffix] ?? ""),
         value: {
           code: option.code as FoulEntry["code"],
           free_throws: /^[123]$/.test(suffix) ? Number(suffix) : null,
@@ -706,7 +753,7 @@ function foulChoices(group: "player" | "coach" | "post") {
 function foulLabel(value?: FoulEntry) {
   if (!value) return "＋";
   const suffix = value.cancelled ? "c" : value.free_throws ? String(value.free_throws) : "";
-  return `${value.code}${SUBSCRIPT[suffix] ?? ""}`;
+  return foulMarkLabel(value.code, value.mark_style, SUBSCRIPT[suffix] ?? "");
 }
 
 function participationLabel(value: PlayerEntry["participation"]) {
@@ -737,6 +784,8 @@ function hasIssue(issues: MobileScoresheetIssue[], prefix: string): boolean {
 function playerHasIssue(issues: MobileScoresheetIssue[], document: ScoresheetDocument, side: TeamSide, row: number): boolean {
   const teamIndex = side === "A" ? 0 : 1;
   return issues.some((issue) => {
+    const physical = issue.path.match(/^\/teams\/([01])\/players\/row\/(\d+)\//);
+    if (physical) return Number(physical[1]) === teamIndex && Number(physical[2]) === row;
     const match = issue.path.match(new RegExp(`^/teams/${teamIndex}/players/(\\d+)`));
     if (!match) return false;
     const index = Number(match[1]);
@@ -761,6 +810,7 @@ function issueAnchor(issue: MobileScoresheetIssue, document: ScoresheetDocument)
     const teamIndex = Number(parts[1]);
     const side = teamIndex === 1 ? "B" : "A";
     if (parts[2] === "players") {
+      if (parts[3] === "row") return `team-${side}-player-${parts[4]}`;
       const playerIndex = Number(parts[3]);
       const row = document.teams[teamIndex]?.players[playerIndex]?.row ?? playerIndex + 1;
       return `team-${side}-player-${row}`;

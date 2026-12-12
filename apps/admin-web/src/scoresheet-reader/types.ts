@@ -246,6 +246,7 @@ export interface TemplateDefinition {
     jersey: [number, number];
     participation: [number, number];
     fouls: [number, number][];
+    foul_closure_edges?: number[];
     coach_fouls: [number, number][];
     post_foul: [number, number];
   };

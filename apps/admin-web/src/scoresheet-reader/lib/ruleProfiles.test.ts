@@ -7,8 +7,8 @@ describe('rule profile foul options', () => {
       foulEditorOptions('fiba_2024', group).map((option) => option.code)
     );
 
-    expect(codes('player')).toEqual(['P', 'T', 'U', 'D']);
-    expect(codes('coach')).toEqual(['C', 'B', 'D', 'F']);
+    expect(codes('player')).toEqual(['P', 'T', 'U', 'D', 'GD', 'F']);
+    expect(codes('coach')).toEqual(['C', 'B', 'D', 'GD', 'F']);
     expect(codes('post_foul')).toEqual(['D', 'GD', 'F']);
   });
 

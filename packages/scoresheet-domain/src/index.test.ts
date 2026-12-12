@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  coachPostSlots,
   deriveScoreEvents,
+  foulEditorOptions,
+  foulMarkLabel,
   fiba2024FoulEditorOptions,
   hasRecognitionResult,
   isBlankPlayer,
@@ -189,7 +192,7 @@ describe("shared paper fields", () => {
       "记录员", "助理记录员", "计时员", "24 秒计时员",
       "主裁", "第一副裁", "第二副裁", "球队抗议队长",
     ]);
-    expect(fiba2024FoulEditorOptions("player").map((option) => option.code)).toEqual(["P", "T", "U", "D"]);
+    expect(fiba2024FoulEditorOptions("player").map((option) => option.code)).toEqual(["P", "T", "U", "D", "GD", "F"]);
   });
 
   it("stores unassigned table personnel before recognition without claiming a result", () => {
@@ -205,4 +208,20 @@ describe("shared paper fields", () => {
     expect(draft.recognition?.table_personnel).toEqual([]);
     expect(hasRecognitionResult(draft)).toBe(false);
   });
+});
+
+it("keeps the 2026 circled and plain marks distinct at their paper positions", () => {
+  const player = foulEditorOptions("fiba_2026", "player");
+  expect(player.filter((item) => item.code === "T").map((item) => item.markStyle).sort()).toEqual(["circled", "plain"]);
+  expect(player.find((item) => item.code === "DI")?.allowedSuffixes).toContain("c");
+  expect(player.some((item) => item.code === "U")).toBe(false);
+  expect(foulMarkLabel("FL", "circled")).toBe("(FL)");
+  expect(foulMarkLabel("B", "circled", "₂")).toBe("(B₂)");
+  const plainBD = foulEditorOptions("fiba_2026", "coach").find((f) => f.code === "BD" && f.markStyle === "plain");
+  expect(plainBD?.allowedSuffixes).toEqual(["", "2", "c"]);
+  expect(foulEditorOptions("fiba_2026", "post_foul", "player").some((f) => f.code === "BD")).toBe(false);
+  expect(semanticScoresheetPath("/teams/0/players/row/4/fouls/position/3")).toBe("A 队第 4 行队员第 3 个犯规格");
+  expect(coachPostSlots([{ slot: 2, code: "BD" } as FoulEntry], [
+    { slot: 1, code: "B" }, { slot: 2, code: "C" },
+  ] as FoulEntry[])).toEqual([1, 2, 3]);
 });

@@ -88,6 +88,29 @@ describe('semantic inspector', () => {
     expect(document.teams[0].players[0].fouls).toEqual([]);
   });
 
+  it.each(['D', 'GD'] as const)('restricts player choices after %s and keeps an existing mistake visible', async (marker) => {
+    const user = userEvent.setup();
+    const document = makeDocument();
+    document.rules_profile = 'fiba_2026';
+    const mark = { free_throws: null, cancelled: false, period: null };
+    document.teams[0].players[0].fouls = [{ ...mark, slot: 1, code: marker }, { ...mark, slot: 2, code: 'P', free_throws: 2 }];
+    render(<Harness selectedField="team.A.player.01" initialDocument={document} />);
+
+    const first = screen.getByLabelText<HTMLSelectElement>('犯规 1 类型');
+    const next = screen.getByLabelText<HTMLSelectElement>('犯规 2 类型');
+    expect(next).toHaveValue('P');
+    expect(screen.getByLabelText('犯规 2 罚球下标')).toHaveValue('2');
+    expect(next.selectedOptions[0]).toBeDisabled();
+    expect(Array.from(next.options).filter((o) => !o.disabled).map((o) => o.value))
+      .toEqual(expect.arrayContaining(['', 'F']));
+    expect(Array.from(next.options).some((o) => !o.disabled && ['P', 'T', '(T)', 'DI', '(FL)'].includes(o.value))).toBe(false);
+    await user.selectOptions(next, '');
+    expect(next).toHaveValue('');
+    await user.selectOptions(first, 'P');
+    await user.selectOptions(next, 'DI');
+    expect(next).toHaveValue('DI');
+  });
+
   it('edits exactly three coach cells and unlocks the post-foul marker afterwards', async () => {
     const user = userEvent.setup();
     render(<Harness selectedField="team.A.head_coach" />);

@@ -81,6 +81,42 @@ describe('interactive SVG overlay', () => {
     expect(container.querySelector('rect[data-field-id="team.A.assistant_coach_post_foul"]')).not.toBeNull();
   });
 
+  it.each(['current', 'legacy'])('draws one edge-to-edge player foul stroke with a %s template', (version) => {
+    const document = makeDocument();
+    const definition = makeTemplate();
+    if (version === 'legacy') {
+      definition.player_columns = { ...definition.player_columns, foul_closure_edges: undefined };
+    }
+    const rows = definition.team_layouts.A.player_rows;
+    const cases = [
+      { slots: [], startX: 255.24 },
+      { slots: [1, 2, 3], startX: 301.2 },
+      { slots: [4, 1], startX: 316.68 },
+      { slots: [1, 2, 3, 4, 5], startX: null },
+    ];
+    cases.forEach(({ slots }, index) => {
+      document.teams[0].players[index].fouls = slots.map((slot) => ({
+        slot, code: 'P', free_throws: null, cancelled: false, period: null,
+      }));
+    });
+    const { container } = render(
+      <SceneOverlay document={document} definition={definition} selectedField="document" onSelect={vi.fn()} />,
+    );
+
+    cases.forEach(({ startX }, index) => {
+      const prefix = `team.A.player.${String(index + 1).padStart(2, '0')}.foul.`;
+      const strokes = container.querySelectorAll(`line[data-field-id^="${prefix}"]`);
+      expect(strokes).toHaveLength(startX === null ? 0 : 1);
+      if (startX === null) return;
+      const center = (rows[index] + rows[index + 1]) / 2;
+      expect(strokes[0]).toHaveAttribute('x1', String(startX));
+      expect(strokes[0]).toHaveAttribute('x2', '332.28');
+      expect(strokes[0]).toHaveAttribute('y1', String(center));
+      expect(strokes[0]).toHaveAttribute('y2', String(center));
+      expect(strokes[0]).toHaveAttribute('stroke-linecap', 'butt');
+    });
+  });
+
   it('closes only the unused formal coach cells with a centered horizontal line', () => {
     const document = makeDocument();
     document.teams[0].coach_fouls = [];

@@ -12065,6 +12065,42 @@
         "title": "DailyGameCountOut",
         "type": "object"
       },
+      "DivisionHonorsOut": {
+        "properties": {
+          "division_name": {
+            "title": "Division Name",
+            "type": "string"
+          },
+          "gender": {
+            "title": "Gender",
+            "type": "string"
+          },
+          "champion": {
+            "title": "Champion",
+            "type": "string"
+          },
+          "runner_up": {
+            "title": "Runner Up",
+            "type": "string"
+          },
+          "third_place": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Third Place",
+            "type": "array"
+          }
+        },
+        "required": [
+          "division_name",
+          "gender",
+          "champion",
+          "runner_up",
+          "third_place"
+        ],
+        "title": "DivisionHonorsOut",
+        "type": "object"
+      },
       "GameOut": {
         "properties": {
           "id": {
@@ -12240,6 +12276,16 @@
       },
       "HomeDashboardOut": {
         "properties": {
+          "season": {
+            "$ref": "#/components/schemas/HomeSeasonOut"
+          },
+          "honors": {
+            "items": {
+              "$ref": "#/components/schemas/DivisionHonorsOut"
+            },
+            "title": "Honors",
+            "type": "array"
+          },
           "mode": {
             "title": "Mode",
             "type": "string"
@@ -12300,6 +12346,8 @@
           }
         },
         "required": [
+          "season",
+          "honors",
           "mode",
           "display_date",
           "total_games",
@@ -12309,6 +12357,50 @@
           "daily_game_counts"
         ],
         "title": "HomeDashboardOut",
+        "type": "object"
+      },
+      "HomeSeasonOut": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "year": {
+            "title": "Year",
+            "type": "integer"
+          },
+          "starts_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Starts On"
+          },
+          "ends_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ends On"
+          }
+        },
+        "required": [
+          "name",
+          "year",
+          "starts_on",
+          "ends_on"
+        ],
+        "title": "HomeSeasonOut",
         "type": "object"
       },
       "GamePageOut": {

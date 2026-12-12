@@ -2,7 +2,7 @@ name: Production external readiness probe
 
 on:
   schedule:
-    - cron: "*/15 * * * *"
+    - cron: "17 */6 * * *" # Every 6 hours: 02:17, 08:17, 14:17, 20:17 Asia/Shanghai (UTC+8).
   workflow_dispatch:
 
 permissions:

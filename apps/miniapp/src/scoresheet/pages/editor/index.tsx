@@ -1,3 +1,4 @@
+import { supportsScoresheetRules } from "@pkuba/scoresheet-domain";
 import {
   Button,
   Image,
@@ -784,6 +785,12 @@ export default function ScoresheetEditorPage() {
 
   if (!sheet) {
     return <View className="mini-sheet-loading"><Text>{error || "正在打开记录表…"}</Text></View>;
+  }
+
+  if (!supportsScoresheetRules(sheet.draft)) {
+    return <View className="mini-sheet-loading"><Text>请升级小程序后编辑此规则版本的记录表。</Text>
+      {sheet.source && <Button onClick={() => { const url = absoluteMediaUrl(sheet.source!.url); void Taro.previewImage({ current: url, urls: [url] }); }}>查看记录表原图</Button>}
+    </View>;
   }
 
   const currentKey = stepKey(stepIndex);

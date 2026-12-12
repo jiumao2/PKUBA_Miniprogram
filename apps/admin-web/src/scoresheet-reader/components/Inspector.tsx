@@ -2,9 +2,15 @@ import { AlertCircle, CheckCircle2, Clock3, History, Plus, Trash2 } from 'lucide
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   type ScoresheetContextPlayerMapping,
+  confirmHeadCoach,
+  foulMarkLabel,
+  headCoachCandidates,
+  coachPostSlots,
+  hasSupplementaryBD,
   isOrderedFoulSlotEnabled,
   isOrderedPostFoulSlotEnabled,
   OFFICIAL_LABELS,
+  playerFoulOptionsForSlot,
   setOrderedFormalFoul,
   setOrderedPostFoul,
   setTablePersonnel,
@@ -26,7 +32,6 @@ import {
 } from '../lib/score';
 import type {
   DocumentChangeLogEntry,
-  FoulCode,
   FoulEntry,
   GamePeriod,
   OfficialEntry,
@@ -100,7 +105,8 @@ function FoulSlot({
   label?: string;
   autoFocus?: boolean;
 }) {
-  const selectedOption = options.find((option) => option.code === value?.code);
+  const selectedOption = options.find((option) => option.code === value?.code && option.markStyle === (value.mark_style ?? "plain"));
+  const currentMark = value ? foulMarkLabel(value.code, value.mark_style) : '';
   const allowedSuffixes = selectedOption?.allowedSuffixes ?? [''];
   const freeThrowSuffixes = allowedSuffixes.filter(
     (suffix): suffix is '1' | '2' | '3' => suffix === '1' || suffix === '2' || suffix === '3',
@@ -113,14 +119,14 @@ function FoulSlot({
       <select
         aria-label={`${label} ${slot} 类型`}
         data-precise-focus={autoFocus || undefined}
-        value={value?.code ?? ''}
+        value={currentMark}
         disabled={disabled}
         autoFocus={autoFocus}
         onChange={(event) => {
           if (!event.target.value) onChange(undefined);
           else {
-            const code = event.target.value as FoulCode;
-            const option = options.find((candidate) => candidate.code === code)!;
+            const option = options.find((candidate) => foulMarkLabel(candidate.code, candidate.markStyle) === event.target.value)!;
+            const code = option.code;
             const keepsFreeThrows = value?.free_throws != null
               && option.allowedSuffixes.includes(String(value.free_throws) as '1' | '2' | '3');
             const keepsCancellation = value?.cancelled && option.allowedSuffixes.includes('c');
@@ -137,8 +143,9 @@ function FoulSlot({
         }}
       >
         <option value="">未用</option>
+        {value && !selectedOption && <option disabled value={currentMark}>{currentMark}（待纠正）</option>}
         {options.map((option) => (
-          <option key={`${option.markStyle}:${option.code}`} value={option.code}>{option.code}</option>
+          <option key={`${option.markStyle}:${option.code}`} value={foulMarkLabel(option.code, option.markStyle)}>{foulMarkLabel(option.code, option.markStyle)}</option>
         ))}
       </select>
       <select
@@ -150,6 +157,9 @@ function FoulSlot({
         }
       >
         <option value="">无下标</option>
+        {!selectedOption && value?.free_throws != null && (
+          <option disabled value={value.free_throws}>{value.free_throws}</option>
+        )}
         {freeThrowSuffixes.map((suffix) => (
           <option key={suffix} value={suffix}>{foulSuffixLabels[suffix]}</option>
         ))}
@@ -249,8 +259,10 @@ function TeamEditor({
 }: Pick<InspectorProps, 'document' | 'onMutate' | 'selectedField'> & { side: TeamSide }) {
   const team = teamBySide(document, side);
   const ruleProfile = document.rules_profile ?? 'fiba_2024';
+  const candidates = headCoachCandidates(team, ruleProfile);
   const coachFoulOptions = foulEditorOptions(ruleProfile, 'coach');
-  const postFoulOptions = foulEditorOptions(ruleProfile, 'post_foul');
+  const postFoulOptions = foulEditorOptions(ruleProfile, 'post_foul', 'coach', hasSupplementaryBD([...team.coach_fouls, ...(team.coach_post_foul_markers ?? [])]));
+  const assistantPostOptions = foulEditorOptions(ruleProfile, 'post_foul', 'coach', hasSupplementaryBD([...team.assistant_coach_fouls, ...(team.assistant_coach_post_foul_markers ?? [])]));
   const updateTeam = (mutation: (team: TeamEntry) => void) =>
     onMutate((draft) => mutation(teamBySide(draft, side)));
 
@@ -276,6 +288,21 @@ function TeamEditor({
         </LabeledField>
       </div>
 
+      {candidates.length > 0 && <div className="form-grid">
+        <LabeledField label="主教练是否兼任相关队员">
+          <select value={team.player_head_coach?.row ?? -1} onChange={(event) => updateTeam((t) => {
+            t.player_head_coach = confirmHeadCoach(t, Number(event.target.value));
+          })}>
+            <option value={-1}>请选择</option><option value={0}>均非同一人</option>
+            {candidates.map((p) => <option key={p.row} value={p.row}>第 {p.row} 行 · {p.name} {p.jersey_number}</option>)}
+          </select>
+        </LabeledField>
+        {Boolean(team.player_head_coach?.row) && <LabeledField label="最后触发 GD 的身份">
+          <select value={team.player_head_coach?.last_role ?? ""} onChange={(event) => updateTeam((t) => {
+            if (t.player_head_coach) t.player_head_coach.last_role = event.target.value === "player" ? "player" : event.target.value === "head_coach" ? "head_coach" : null;
+          })}><option value="">按犯规顺序判定</option><option value="player">队员</option><option value="head_coach">主教练</option></select>
+        </LabeledField>}
+      </div>}
       <div className="subsection-heading"><span>暂停</span><small>输入比赛分钟，留空表示未使用</small></div>
       {(['H1', 'H2', 'OT'] as const).map((scope) => {
         const slotCount = TIMEOUT_SLOT_COUNTS[scope];
@@ -359,8 +386,8 @@ function TeamEditor({
           />
         );
       })}
-      <div className="subsection-heading compact"><span>第 3 格后附加标记</span><small>{foulOptionLabel(postFoulOptions)}，不计作第 4 次犯规</small></div>
-      {Array.from({ length: 2 }, (_, index) => index + 1).map((slot) => {
+      <div className="subsection-heading compact"><span>第 3 格后附加标记</span><small>{foulOptionLabel(postFoulOptions)}</small></div>
+      {coachPostSlots(team.coach_fouls, team.coach_post_foul_markers).map((slot) => {
         const markers = team.coach_post_foul_markers ?? [];
         const disabled = !isOrderedPostFoulSlotEnabled(team.coach_fouls ?? [], markers, 3, slot);
         return (
@@ -404,8 +431,8 @@ function TeamEditor({
           />
         );
       })}
-      <div className="subsection-heading compact"><span>助理教练员第 3 格后附加标记</span><small>{foulOptionLabel(postFoulOptions)}</small></div>
-      {Array.from({ length: 2 }, (_, index) => index + 1).map((slot) => {
+      <div className="subsection-heading compact"><span>助理教练员第 3 格后附加标记</span><small>{foulOptionLabel(assistantPostOptions)}</small></div>
+      {coachPostSlots(team.assistant_coach_fouls, team.assistant_coach_post_foul_markers).map((slot) => {
         const markers = team.assistant_coach_post_foul_markers ?? [];
         const disabled = !isOrderedPostFoulSlotEnabled(team.assistant_coach_fouls ?? [], markers, 3, slot);
         return (
@@ -413,7 +440,7 @@ function TeamEditor({
             key={`assistant-post-${slot}`}
             slot={slot}
             label="助理教练员附加标记"
-            options={postFoulOptions}
+            options={assistantPostOptions}
             disabled={disabled}
             autoFocus={selectedField === `team.${side}.assistant_coach_post_foul`}
             value={markers.find((entry) => entry.slot === slot)}
@@ -451,8 +478,7 @@ function PlayerEditor({
   const team = teamBySide(document, side);
   const player = team.players.find((entry) => entry.row === row) ?? emptyPlayer(row);
   const ruleProfile = document.rules_profile ?? 'fiba_2024';
-  const playerFoulOptions = foulEditorOptions(ruleProfile, 'player');
-  const postFoulOptions = foulEditorOptions(ruleProfile, 'post_foul');
+  const postFoulOptions = foulEditorOptions(ruleProfile, 'post_foul', 'player');
   const priorNames = side === 'A'
     ? document.game_prior?.team_a.player_names
     : document.game_prior?.team_b.player_names;
@@ -543,7 +569,7 @@ function PlayerEditor({
           <FoulSlot
             key={slot}
             slot={slot}
-            options={playerFoulOptions}
+            options={playerFoulOptionsForSlot(ruleProfile, player.fouls, slot)}
             disabled={disabled}
             autoFocus={selectedField.endsWith(`.foul.${slot}`)}
             value={player.fouls.find((foul) => foul.slot === slot)}
