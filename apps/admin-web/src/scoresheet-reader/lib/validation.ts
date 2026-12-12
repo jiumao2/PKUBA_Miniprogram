@@ -37,7 +37,7 @@ export function validateLocal(document: ScoresheetDocument): ValidationReport {
   const issues: ValidationIssue[] = [];
   const ruleProfile = document.rules_profile ?? 'fiba_2024';
   const countedPlayerFoulCodes = new Set(
-    foulEditorOptions(ruleProfile, 'player').map((option) => option.code),
+    foulEditorOptions(ruleProfile, 'player').filter((item) => item.code !== 'GD' && item.code !== 'F').map((option) => option.code),
   );
   document.recognition?.problem_paths.forEach((path) => {
     issues.push(issue(
@@ -97,7 +97,7 @@ export function validateLocal(document: ScoresheetDocument): ValidationReport {
         'player',
         foulSuffix(foul),
       ))) issues.push(issue('FOUL_MARKING_NOT_IN_RULE_PROFILE', 'error', [`/teams/${teamIndex}/players/${player.row - 1}/fouls`], `该犯规写法属于其他规则版本，不能用于当前 ${ruleProfileLabel(ruleProfile)} 文档。`));
-      if (postMarkers.some((foul) => !ruleProfileAllowsFoulMarking(
+      if (postMarkers.some((foul) => ['B', 'C', 'BD'].includes(foul.code) || !ruleProfileAllowsFoulMarking(
         ruleProfile,
         foul.code,
         foul.mark_style ?? 'plain',

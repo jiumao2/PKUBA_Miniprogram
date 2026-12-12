@@ -40,6 +40,7 @@ from .api_scoresheets import router as scoresheet_router
 from .models import Game, GameMediaAsset, ScoresheetPublication, Season
 from .services.brackets import build_brackets
 from .services.game_media import issue_media_ticket
+from .services.season_honors import build_season_honors, last_archived_season
 from .services.standings import build_standings
 from .services.worker_health import migration_readiness, worker_readiness
 
@@ -166,7 +167,24 @@ class DailyGameCountOut(Schema):
     game_count: int
 
 
+class HomeSeasonOut(Schema):
+    name: str
+    year: int
+    starts_on: date | None
+    ends_on: date | None
+
+
+class DivisionHonorsOut(Schema):
+    division_name: str
+    gender: str
+    champion: str
+    runner_up: str
+    third_place: list[str]
+
+
 class HomeDashboardOut(Schema):
+    season: HomeSeasonOut
+    honors: list[DivisionHonorsOut]
     mode: str
     display_date: date | None
     total_games: int
@@ -510,12 +528,30 @@ def home_dashboard(request: HttpRequest):
     del request
     season = current_public_season()
     if season is None:
+        previous = last_archived_season()
+        if previous and (honors := build_season_honors(previous)):
+            return {
+                "mode": "HONORS",
+                "season": {
+                    "name": previous.name,
+                    "year": previous.year,
+                    "starts_on": None,
+                    "ends_on": None,
+                },
+                "honors": honors,
+                "display_date": None,
+                "total_games": 0,
+                "games": [],
+                "calendar_start_date": None,
+                "calendar_end_date": None,
+                "daily_game_counts": [],
+            }
         return Status(
             404,
             {"code": "NO_PUBLIC_SEASON", "message": "当前处于休赛期，暂无公开赛季。"},
         )
     today = timezone.localdate()
-    games = public_games()
+    games = public_games().filter(season=season)
     sparse_counts = list(
         games.order_by()
         .values("date")
@@ -537,6 +573,8 @@ def home_dashboard(request: HttpRequest):
         )
         cursor += timedelta(days=1)
     calendar = {
+        "season": season,
+        "honors": build_season_honors(season),
         "calendar_start_date": calendar_start_date,
         "calendar_end_date": calendar_end_date,
         "daily_game_counts": daily_game_counts,

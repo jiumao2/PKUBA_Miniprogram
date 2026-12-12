@@ -26,6 +26,17 @@ export function pathToField(
   const header = path.match(/^\/header\/([^/]+)/);
   if (header) return `header.${header[1]}`;
 
+  const foulCell = path.match(/^\/teams\/([01])\/(players\/row\/(\d+)|head_coach|assistant_coach)\/fouls\/position\/(\d+)$/);
+  if (foulCell) {
+    const side = sideForTeamIndex(foulCell[1]);
+    const slot = Number(foulCell[4]);
+    if (foulCell[3]) {
+      const base = `team.${side}.player.${foulCell[3].padStart(2, '0')}`;
+      return slot <= 5 ? `${base}.foul.${slot}` : `${base}.post_foul`;
+    }
+    const role = foulCell[2] === 'head_coach' ? 'coach' : 'assistant_coach';
+    return `team.${side}.${role}_${slot <= 3 ? `foul.${slot}` : 'post_foul'}`;
+  }
   const semanticPlayer = path.match(/^\/teams\/(0|1)\/players\/row\/(\d+)(?:\/([^/]+))?/);
   if (semanticPlayer) {
     const side = sideForTeamIndex(semanticPlayer[1]);

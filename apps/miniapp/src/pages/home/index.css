@@ -1,86 +1,90 @@
-.home-page {
-  padding-top: 18rpx;
+.page.home-page {
+  padding-top: 0;
 }
 
 .hero {
   position: relative;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  min-height: 236rpx;
-  padding: 18rpx 0 30rpx;
-  border-bottom: 2rpx solid #272421;
-  overflow: hidden;
+  min-height: 248rpx;
+  box-sizing: border-box;
+  border-bottom: 2rpx solid #48443e;
 }
 
-.association-logo {
-  width: 190rpx;
-  height: 190rpx;
-  flex: 0 0 auto;
-  margin-left: 20rpx;
-  animation: hero-mark-in 420ms ease-out both;
+.hero-landscape {
+  position: absolute;
+  top: 2rpx;
+  left: 0;
+  width: 100%;
+  height: 235rpx;
 }
 
 .hero-copy {
-  min-width: 0;
-  flex: 1;
-}
-
-.hero-year,
-.hero-title {
-  display: block;
+  position: relative;
+  width: 244rpx;
+  padding: 18rpx 0;
 }
 
 .hero-year {
-  color: #c91f26;
-  font-size: 30rpx;
-  font-weight: 850;
-  letter-spacing: 3rpx;
-  animation: hero-copy-in 360ms ease-out both;
+  display: flex;
+  height: 34rpx;
+  margin-left: -6rpx;
+}
+
+.hero-digit {
+  position: relative;
+  overflow: hidden;
+  width: 31rpx;
+  height: 39rpx;
+  margin-right: -13rpx;
+}
+
+.hero-numerals {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  height: 1000%;
+}
+
+.hero-year-suffix {
+  margin-left: 12rpx;
+  color: #9b231c;
+  font-size: 24rpx;
+  line-height: 36rpx;
 }
 
 .hero-title {
-  margin-top: 6rpx;
-  font-size: 68rpx;
-  font-weight: 950;
-  letter-spacing: -4rpx;
-  line-height: 1.08;
-  animation: hero-copy-in 420ms 40ms ease-out both;
+  display: block;
+  margin-top: 8rpx;
+  color: #28241e;
+  font-size: 46rpx;
+  font-weight: 850;
+  line-height: 1.2;
+  word-break: break-all;
+  text-wrap: balance;
+}
+
+.hero-transcript {
+  position: absolute;
+  width: 1rpx;
+  height: 1rpx;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.hero-wordmark {
+  display: block;
+  width: 223rpx;
+  height: 92rpx;
+  margin: -1rpx 0 0 -6rpx;
 }
 
 .hero-rule {
-  width: 210rpx;
-  height: 5rpx;
-  margin-top: 24rpx;
-  background: #d9d4cc;
-}
-
-.hero-rule-accent {
-  width: 74rpx;
-  height: 100%;
-  background: #c91f26;
-}
-
-@keyframes hero-copy-in {
-  from {
-    opacity: 0;
-    transform: translateY(10rpx);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes hero-mark-in {
-  from {
-    opacity: 0;
-    transform: translateX(10rpx) scale(0.97);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0) scale(1);
-  }
+  display: block;
+  width: 202rpx;
+  height: 10rpx;
+  margin-top: 5rpx;
 }
 
 .matchday {
@@ -325,9 +329,6 @@
 
 .game-density-date-row {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 2rpx;
 }
 
 .game-density-date {
@@ -346,6 +347,9 @@
 }
 
 .game-density-today {
+  position: absolute;
+  right: 8rpx;
+  bottom: 10rpx;
   display: inline-flex;
   align-items: center;
   justify-content: center;

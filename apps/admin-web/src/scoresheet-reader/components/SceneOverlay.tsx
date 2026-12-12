@@ -1,4 +1,5 @@
 import { memo, useMemo, type KeyboardEvent, type ReactElement } from 'react';
+import { player_columns as printedColumns } from '../../../shared/template_definition.json';
 import type {
   FoulEntry,
   PostFoulMarker,
@@ -13,7 +14,7 @@ import { deriveScoreEvents } from '../lib/score';
 
 type Primitive =
   | { type: 'text'; x: number; y: number; value: string; size: number; anchor?: 'start' | 'middle'; vertical?: 'baseline' | 'middle'; field: string }
-  | { type: 'line'; x1: number; y1: number; x2: number; y2: number; width: number; field: string }
+  | { type: 'line'; x1: number; y1: number; x2: number; y2: number; width: number; field: string; cap?: 'butt' }
   | { type: 'circle'; cx: number; cy: number; radius: number; width: number; fill?: boolean; field: string };
 
 const text = (
@@ -33,7 +34,8 @@ const line = (
   y2: number,
   width: number,
   field: string,
-): Primitive => ({ type: 'line', x1, y1, x2, y2, width, field });
+  cap?: 'butt',
+): Primitive => ({ type: 'line', x1, y1, x2, y2, width, field, cap });
 
 const circle = (
   cx: number,
@@ -56,13 +58,25 @@ function foulScene(
   scale = 1,
 ): Primitive[] {
   const centerX = (x1 + x2) / 2;
+  const suffix = foul.cancelled ? 'c' : String(foul.free_throws ?? '');
+  if (foul.mark_style === 'circled') {
+    const radiusUnits = foul.code.length === 1 ? 5.2 : 6.2;
+    scale = Math.min(scale, (x2 - x1 - 0.8) / (2 * radiusUnits));
+    const baseX = centerX - (suffix ? 1.05 * scale : 0);
+    const result = [
+      text(baseX, centerY + 2.1 * scale, foul.code, 6.8 * scale, field, 'middle'),
+      circle(centerX, centerY, radiusUnits * scale, Math.max(0.35, 0.75 * scale), `${field}.circle`),
+    ];
+    if (suffix) result.push(text(
+      centerX + (foul.code.length === 1 ? 2.35 : 3.35) * scale,
+      centerY + (foul.cancelled ? 2.1 : 3.15) * scale, suffix, 3.6 * scale, field, 'middle',
+    ));
+    return result;
+  }
   const baseX = centerX - (foul.free_throws ? 0.7 * scale : 0);
   const result = [text(baseX, centerY + 2.5 * scale, foul.code, 7.2 * scale, field, 'middle')];
-  if ((foul.mark_style ?? 'plain') === 'circled') {
-    result.push(circle(baseX, centerY, (foul.code.length === 1 ? 5 : 6) * scale, Math.max(0.45, 0.8 * scale), `${field}.circle`));
-  }
-  if (foul.free_throws) result.push(text(centerX + 3 * scale, centerY + 4.2 * scale, String(foul.free_throws), 4.1 * scale, field));
-  if (foul.cancelled) result[0] = text(centerX, centerY + 2.5 * scale, `${foul.code}c`, (foul.code.length === 1 ? 6.9 : 6.2) * scale, field, 'middle');
+  if (foul.free_throws) result.push(text(centerX + 3 * scale, centerY + 4.2 * scale, suffix, 4.1 * scale, field));
+  else if (foul.cancelled) result[0] = text(centerX, centerY + 2.5 * scale, `${foul.code}c`, (foul.code.length === 1 ? 6.9 : 6.2) * scale, field, 'middle');
   return result;
 }
 
@@ -73,19 +87,21 @@ function postFoulScene(
   centerY: number,
   field: string,
 ): Primitive[] {
-  const ordered = [...(markers ?? [])].sort((a, b) => a.slot - b.slot).slice(0, 2);
+  const ordered = [...(markers ?? [])].sort((a, b) => a.slot - b.slot);
   if (!ordered.length) return [];
   const width = x2 - x1;
-  const centers = ordered.length === 1 ? [(x1 + x2) / 2] : [x1 + width * 0.29, x1 + width * 0.72];
+  const centers = ordered.length > 2
+    ? ordered.map((_, i) => x1 + width * (i + 0.5) / ordered.length)
+    : ordered.length === 1 ? [(x1 + x2) / 2] : [x1 + width * 0.29, x1 + width * 0.72];
   return ordered.flatMap((marker, index) => {
-    const span = ordered.length === 1 ? 8 : width * 0.48;
+    const span = ordered.length === 1 ? 8 : Math.min(width * 0.48, width / ordered.length);
     return foulScene(
       marker,
       centers[index] - span / 2,
       centers[index] + span / 2,
       centerY,
       `${field}.${marker.slot}`,
-      ordered.length === 1 ? 0.82 : 0.62,
+      ordered.length === 1 ? 0.82 : Math.min(0.62, 1.65 / ordered.length),
     );
   });
 }
@@ -117,6 +133,7 @@ function teamScene(
 ): Primitive[] {
   const layout = definition.team_layouts[team.side];
   const columns = definition.player_columns;
+  const closureEdges = columns.foul_closure_edges ?? printedColumns.foul_closure_edges;
   const side = team.side;
   const result: Primitive[] = [];
   result.push(text(anchoredX(layout.team_name), layout.team_name.baseline!, team.name, layout.team_name.font_size ?? 9.6, `team.${side}.name`, layout.team_name.anchor ?? 'start'));
@@ -174,12 +191,18 @@ function teamScene(
       if (player.participation === 'starter') result.push(circle(participationX, centerY, 5.1, 0.9, `${prefix}.participation`));
     }
     const fouls = new Map(player.fouls.map((foul) => [foul.slot, foul]));
+    const lastFoulSlot = Math.max(0, ...fouls.keys());
     columns.fouls.forEach(([x1, x2], index) => {
       const slot = index + 1;
-      const field = `${prefix}.foul.${slot}`;
       const foul = fouls.get(slot);
-      if (foul) result.push(...foulScene(foul, x1, x2, centerY, field));
-      else result.push(line(x1 + 1.2, centerY, x2 - 1.2, centerY, 0.85, field));
+      if (foul) {
+        result.push(...foulScene(foul, x1, x2, centerY, `${prefix}.foul.${slot}`));
+      } else if (slot === lastFoulSlot + 1) {
+        result.push(line(
+          closureEdges[index], centerY, closureEdges[closureEdges.length - 1], centerY,
+          1.1, `${prefix}.foul.unused`, 'butt',
+        ));
+      }
     });
     result.push(...postFoulScene(player.post_foul_markers ?? [], columns.post_foul[0], columns.post_foul[1], centerY, `${prefix}.post_foul`));
   }
@@ -429,6 +452,7 @@ export const SceneOverlay = memo(function SceneOverlay({
                 x2={primitive.x2}
                 y2={primitive.y2}
                 strokeWidth={primitive.width}
+                strokeLinecap={primitive.cap}
               />
             );
           }

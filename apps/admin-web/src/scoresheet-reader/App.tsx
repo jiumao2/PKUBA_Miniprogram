@@ -1,3 +1,4 @@
+import { supportsScoresheetRules } from '@pkuba/scoresheet-domain';
 import { AlertTriangle, LoaderCircle, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
@@ -281,7 +282,7 @@ export default function App() {
 
   const anomalyFields = useMemo(() => {
     const fields = new Set<string>();
-    if (!state.document) return fields;
+    if (!state.document || !supportsScoresheetRules(state.document)) return fields;
     state.document.recognition?.problem_paths.forEach((path) => {
       fields.add(pathToField(path, state.document!));
     });
@@ -309,6 +310,14 @@ export default function App() {
         <p>{state.error || '模板定义未加载，请刷新页面重试。'}</p>
       </main>
     );
+  }
+
+  if (state.document && !supportsScoresheetRules(state.document)) {
+    return <main className="loading-screen">
+      <h1>当前版本只支持查看原图</h1><p>请更新工作台后编辑此规则版本的记录表。</p>
+      {state.document.source?.original_url && <a href={state.document.source.original_url}>查看记录表原图</a>}
+      <a href={returnHref}>返回比赛资料</a>
+    </main>;
   }
 
   const pendingCorrection = state.document

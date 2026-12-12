@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 export const assetCopies = [
   ['packages/design-tokens/src/assets/pkuba-logo.png', 'apps/admin-web/public/pkuba-logo.png'],
   ['packages/design-tokens/src/assets/pkuba-logo.png', 'apps/miniapp/src/assets/pkuba-logo.png'],
+  ['apps/api/core/assets/scoresheet/rule_profiles.json', 'packages/scoresheet-domain/src/rule_profiles.json'],
   ['apps/api/core/assets/scoresheet/template_definition.json', 'apps/admin-web/shared/template_definition.json'],
 ];
 

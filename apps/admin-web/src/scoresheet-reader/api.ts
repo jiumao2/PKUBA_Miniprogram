@@ -201,6 +201,7 @@ function targetContext(documentId: string, revision: number) {
     });
   }
   return {
+    rules_capability: 2,
     expected_version: revision,
     lease_token: lease.token,
     client_id: clientId(),

@@ -2725,6 +2725,19 @@ export interface components {
             /** Game Count */
             game_count: number;
         };
+        /** DivisionHonorsOut */
+        DivisionHonorsOut: {
+            /** Division Name */
+            division_name: string;
+            /** Gender */
+            gender: string;
+            /** Champion */
+            champion: string;
+            /** Runner Up */
+            runner_up: string;
+            /** Third Place */
+            third_place: string[];
+        };
         /** GameOut */
         GameOut: {
             /**
@@ -2789,6 +2802,9 @@ export interface components {
         };
         /** HomeDashboardOut */
         HomeDashboardOut: {
+            season: components["schemas"]["HomeSeasonOut"];
+            /** Honors */
+            honors: components["schemas"]["DivisionHonorsOut"][];
             /** Mode */
             mode: string;
             /** Display Date */
@@ -2803,6 +2819,17 @@ export interface components {
             calendar_end_date: string | null;
             /** Daily Game Counts */
             daily_game_counts: components["schemas"]["DailyGameCountOut"][];
+        };
+        /** HomeSeasonOut */
+        HomeSeasonOut: {
+            /** Name */
+            name: string;
+            /** Year */
+            year: number;
+            /** Starts On */
+            starts_on: string | null;
+            /** Ends On */
+            ends_on: string | null;
         };
         /** GamePageOut */
         GamePageOut: {

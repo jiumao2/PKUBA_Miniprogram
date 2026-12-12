@@ -148,7 +148,7 @@ class Season(UUIDModel):
     status = models.CharField(max_length=24, choices=Status.choices, default=Status.SETUP)
     scoresheet_rules = models.CharField(
         max_length=12, choices=ScoresheetRules.choices,
-        default=ScoresheetRules.FIBA_2024, db_default="fiba_2024",
+        default=ScoresheetRules.FIBA_2026, db_default="fiba_2026",
     )
     timezone = models.CharField(max_length=64, default="Asia/Shanghai")
     starts_on = models.DateField()

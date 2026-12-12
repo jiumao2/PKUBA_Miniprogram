@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
@@ -10,13 +10,17 @@ const state = vi.hoisted(() => ({
   switchTab: vi.fn(),
   switchToScheduleDate: vi.fn(),
   setTabBarHidden: vi.fn(),
+  show: () => {},
 }));
 
 vi.mock("@tarojs/taro", async () => {
   const ReactModule = await import("react");
   return {
     default: { switchTab: state.switchTab, showShareMenu: vi.fn().mockResolvedValue({}) },
-    useDidShow: (callback: () => void) => ReactModule.useEffect(callback, []),
+    useDidShow: (callback: () => void) => {
+      state.show = callback;
+      ReactModule.useEffect(callback, []);
+    },
     useShareAppMessage: vi.fn(),
     useShareTimeline: vi.fn(),
   };
@@ -87,6 +91,11 @@ const dashboard = {
   daily_game_counts: [],
 };
 
+const honors = [
+  { division_name: "男篮", gender: "MEN", champion: "甲队", runner_up: "乙队", third_place: ["丙队", "丁队"] },
+  { division_name: "女篮", gender: "WOMEN", champion: "戊队", runner_up: "己队", third_place: ["庚队"] },
+];
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-04-01T04:00:00Z"));
@@ -99,6 +108,98 @@ afterEach(() => {
 });
 
 describe("HomePage public-season states", () => {
+  it("puts both podiums before the calendar using the same home response", async () => {
+    state.getHomeDashboard.mockResolvedValue({
+      ...dashboard, season, honors, mode: "RECENT_RESULTS",
+      daily_game_counts: [{ date: "2026-03-28", game_count: 2 }],
+    });
+    const { container } = render(<HomePage />);
+    const title = await screen.findByText("赛季名次");
+    expect(title.compareDocumentPosition(screen.getByText("比赛日历")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getAllByText("冠军")).toHaveLength(2);
+    expect(screen.getByText("丙队、丁队")).toBeVisible();
+    expect(screen.getByText("庚队")).toBeVisible();
+    expect(container.querySelectorAll(".honors-division")).toHaveLength(2);
+    expect(container.querySelector(".honors-women .honors-winner")).toHaveTextContent("戊队");
+    expect(state.getCurrentSeason).not.toHaveBeenCalled();
+  });
+
+  it("updates the brush lettering from the returned season, including the year", async () => {
+    state.getHomeDashboard.mockResolvedValueOnce({
+      ...dashboard, season: { ...season, name: "新生杯", competition_type: "FRESHMAN_CUP" },
+    }).mockResolvedValueOnce({
+      ...dashboard, season: { ...season, name: "北大杯", year: 2027 },
+    });
+    const { container } = render(<HomePage />);
+    await screen.findByText("新生杯");
+    const wordmark = () => container.querySelector(".hero-wordmark")?.getAttribute("src");
+    const fresh = wordmark();
+    expect(fresh).toBeTruthy();
+    expect(screen.getByText("2026")).toBeInTheDocument();
+    expect(container.querySelectorAll(".hero-digit")).toHaveLength(4);
+    await act(async () => state.show());
+    expect(screen.getByText("2027")).toBeInTheDocument();
+    expect(screen.getByText("北大杯")).toBeInTheDocument();
+    expect(wordmark()).toBeTruthy();
+    expect(wordmark()).not.toEqual(fresh);
+    expect(screen.queryByText(/新生杯|2026/)).toBeNull();
+  });
+
+  it.each([
+    ["2026 年北大杯", true, "年"],
+    ["2026 新生杯", true, ""],
+    ["2025 北大杯", false, ""],
+    ["北大杯纪念赛", false, ""],
+  ] as const)("only sets matching cup names in brush lettering for %s", async (name, useWordmark, suffix) => {
+    state.getHomeDashboard.mockResolvedValue({ ...dashboard, season: { ...season, name } });
+    const { container } = render(<HomePage />);
+    const title = await screen.findByText(name);
+    expect(Boolean(container.querySelector(".hero-wordmark"))).toBe(useWordmark);
+    expect(container.querySelector(".hero-year-suffix")?.textContent ?? "").toBe(suffix);
+    if (!useWordmark) expect(title).not.toHaveClass("hero-transcript");
+  });
+
+  it("keeps the division order and full team names in the four-division layout", async () => {
+    const names = ["男甲", "女甲", "男乙", "女乙"];
+    const divisions = names.map((division_name, i) => ({
+      ...honors[i % 2], division_name, champion: `计算机学院联合代表队${i + 1}`,
+    }));
+    state.getHomeDashboard.mockResolvedValue({
+      ...dashboard, season, mode: "HONORS", honors: divisions,
+    });
+    const { container } = render(<HomePage />);
+    await screen.findByText("赛季名次");
+    expect(Array.from(container.querySelectorAll(".honors-group"), node => node.textContent)).toEqual(names);
+    expect(Array.from(container.querySelectorAll(".honors-winner"), node => node.textContent))
+      .toEqual(divisions.map(item => item.champion));
+    expect(screen.getByText(season.name)).toBeVisible();
+  });
+
+  it("shows only the archived title and honors until a new season is published", async () => {
+    state.getHomeDashboard.mockResolvedValueOnce({
+      ...dashboard, mode: "HONORS", honors, season: { name: "上届赛事", year: 2025 },
+    }).mockResolvedValueOnce({ ...dashboard, season, honors: [] });
+    render(<HomePage />);
+    expect(await screen.findByText("上届赛事")).toBeVisible();
+    expect(screen.getByText("赛季名次")).toBeVisible();
+    expect(screen.queryByText(/比赛日历|暂无近期比赛|查看完整赛程/)).toBeNull();
+    await act(async () => state.show());
+    expect(screen.getByText(season.name)).toBeVisible();
+    expect(screen.queryByText(/赛季名次|上届赛事/)).toBeNull();
+    expect(screen.getByText("查看完整赛程")).toBeVisible();
+  });
+
+  it("discards a late response with last season's winners", async () => {
+    let finish!: (value: unknown) => void;
+    state.getHomeDashboard.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
+      .mockResolvedValueOnce({ ...dashboard, season, honors: [] });
+    render(<HomePage />);
+    await act(async () => state.show());
+    await act(async () => finish({ ...dashboard, mode: "HONORS", honors, season: { name: "上届" } }));
+    expect(screen.getByText(season.name)).toBeVisible();
+    expect(screen.queryByText("赛季名次")).toBeNull();
+  });
+
   it("keeps the title empty while loading, then shows the actual season name", async () => {
     let resolveSeason!: (value: typeof season) => void;
     state.getCurrentSeason.mockReturnValue(new Promise<typeof season>((resolve) => {
@@ -181,6 +282,19 @@ describe("HomePage public-season states", () => {
     expect(screen.getByLabelText(/4月1日.*0 场比赛.*今天/)).toBeVisible();
     fireEvent.click(screen.getByLabelText(/，1 场比赛/));
     expect(state.switchToScheduleDate).toHaveBeenCalledExactlyOnceWith(date);
+  });
+
+  it("keeps the today badge inside the clickable date with double-digit game counts", async () => {
+    vi.setSystemTime(new Date("2026-12-13T04:00:00Z"));
+    state.getHomeDashboard.mockResolvedValue({
+      ...dashboard, season, daily_game_counts: [{ date: "2026-12-13", game_count: 12 }],
+    });
+    render(<HomePage />);
+    const today = await screen.findByLabelText(/12月13日.*12 场比赛.*今天/);
+    expect(today).toHaveTextContent("12/13");
+    expect(today.querySelector(".game-density-count")).toHaveTextContent("12");
+    fireEvent.click(screen.getByText("今"));
+    expect(state.switchToScheduleDate).toHaveBeenCalledExactlyOnceWith("2026-12-13");
   });
 
   it("defaults to game days plus today, then selects a month and sends a clicked day as a one-shot schedule focus", async () => {
