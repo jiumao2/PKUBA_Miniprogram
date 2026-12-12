@@ -505,7 +505,8 @@ def test_http_review_roundtrip_and_idempotent_unknown_result_retry(ready_sheet, 
     assert result.status_code == 200, result.content
     before = snapshot()
     replay = client.post(
-        path, payload, content_type="application/json", HTTP_IDEMPOTENCY_KEY="def105-review"
+        path, {**payload, "rules_capability": 2},
+        content_type="application/json", HTTP_IDEMPOTENCY_KEY="def105-review"
     )
     assert replay.status_code == 200, replay.content
     assert replay.json()["draft_version"] == result.json()["draft_version"]

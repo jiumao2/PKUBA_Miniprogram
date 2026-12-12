@@ -2,221 +2,158 @@
   "schema_version": 2,
   "entries": [
     {
-      "id": "GHSA-fc5q-39xc-vjpf",
-      "package": "picomatch",
-      "scope": "production-transitive",
-      "dependency_path": "Taro webpack5 / Vite / Vitest / @parcel/watcher / fdir / tinyglobby > picomatch 4.0.5; anymatch / jest-util / micromatch / readdirp > picomatch 2.3.2",
-      "command_boundary": "仅在构建、测试和本地监听中匹配受代码评审控制的仓库文件与配置；不处理线上用户输入或不可信匹配模式，正式后台镜像只包含静态制品。",
-      "expires_on": "2026-11-30",
-      "reason": "用户于 2026-11-18 接受此 high 公告的限时构建风险。重复 extglob 可导致正则回溯耗尽构建进程资源；上游最新 4.0.7 仍受影响，尚无官方修复版。漏洞仍存在，不适用于不可信仓库、外部模式或线上请求。",
+      "id": "GHSA-qr28-fpjm-wq7f",
+      "package": "decode-uri-component",
+      "scope": "development",
+      "dependency_path": "@tarojs/cli > download-git-repo > download > got 8.3.2 > cacheable-request > normalize-url > query-string > decode-uri-component 0.2.2",
+      "command_boundary": "限现有 build/watch/test，不执行远程模板创建，不接收外部 URL。",
+      "expires_on": "2027-01-12",
+      "reason": "恶意百分号编码可能耗尽构建资源。上游调用方要求 CommonJS 函数，0.5.1 的默认导出不兼容。",
       "build_only": {
         "severity": "high",
-        "lock_sha256": "ef1856f287ae7cc553a1db28ad0da950e5299c310fb95eb573a92189933b4d6a",
+        "lock_sha256": "33475ea775c534ee4f4d8367a2c4b3747a8f2c660c289fdd1a8c4fc5213cc1b2",
         "usage_sha256": "a484118ed65e252175de831ac20a48fc441045c1b46cd0a9acbab7df9df8ae70"
       }
     },
     {
-      "id": "GHSA-qr28-fpjm-wq7f",
+      "id": "GHSA-vcc3-ghjq-m6fr",
       "package": "decode-uri-component",
       "scope": "development",
-      "dependency_path": "@tarojs/cli > download/latest-version > got > cacheable-request > normalize-url > query-string > decode-uri-component 0.2.2",
-      "command_boundary": "仅 Taro create/update 的模板或版本查询 URL 处理链；PKUBA build/watch/test 不调用这些命令，不向此依赖传入外部 URL。",
-      "expires_on": "2026-11-30",
-      "reason": "用户于 2026-11-03 接受此 high 公告的限时构建风险。恶意百分号编码可耗尽处理资源；修复版 0.5.1 改为 ESM 默认导出，不兼容 query-string 5 的 CommonJS 函数调用。漏洞仍存在，不适用于线上请求或未来模板命令。"
+      "dependency_path": "@tarojs/cli > download-git-repo > download > got 8.3.2 > cacheable-request > normalize-url > query-string > decode-uri-component 0.2.2",
+      "command_boundary": "限现有 build/watch/test，不执行远程模板创建，不接收外部 URL。",
+      "expires_on": "2027-01-12",
+      "reason": "恶意百分号编码可能耗尽构建资源。上游调用方要求 CommonJS 函数，0.5.1 的默认导出不兼容。",
+      "build_only": {
+        "severity": "moderate",
+        "lock_sha256": "33475ea775c534ee4f4d8367a2c4b3747a8f2c660c289fdd1a8c4fc5213cc1b2",
+        "usage_sha256": "a484118ed65e252175de831ac20a48fc441045c1b46cd0a9acbab7df9df8ae70"
+      }
     },
     {
-      "id": "GHSA-3g3m-2fjr-6pw4",
-      "package": "glob",
+      "id": "GHSA-mp2f-45pm-3cg9",
+      "package": "decompress",
       "scope": "development",
-      "dependency_path": "@tarojs/plugin-doctor > glob 10.2.6; stylus > glob 10.5.0",
-      "command_boundary": "仅对受控仓库配置、样式路径执行同步文件匹配，不接收线上模式，不使用 AbortSignal 作为遍历资源边界。",
-      "expires_on": "2026-11-30",
-      "reason": "用户于 2026-11-03 接受此 moderate 公告的限时构建风险。取消后继续遍历可能耗尽构建资源；修复版 14.0.2 超出上游 10.x 合同，后续独立评估工具链升级。漏洞仍存在，不授权处理不可信目录或模式。"
+      "dependency_path": "@tarojs/cli > download-git-repo > download > decompress 4.2.1",
+      "command_boundary": "限现有 build/watch/test，不执行 taro create 远程模板下载和解包，不用于媒体或备份。",
+      "expires_on": "2027-01-12",
+      "reason": "不可信归档的路径或链接可能导致越界写入。现有构建不调用此解包路径，上游无兼容补丁。",
+      "build_only": {
+        "severity": "critical",
+        "lock_sha256": "33475ea775c534ee4f4d8367a2c4b3747a8f2c660c289fdd1a8c4fc5213cc1b2",
+        "usage_sha256": "a484118ed65e252175de831ac20a48fc441045c1b46cd0a9acbab7df9df8ae70"
+      }
     },
     {
-      "id": "GHSA-g3hv-75wg-m249",
-      "package": "minimatch",
+      "id": "GHSA-h39j-r5qq-r9mm",
+      "package": "decompress",
       "scope": "development",
-      "dependency_path": "Taro/ESLint/glob/postcss-url and openapi-typescript > @redocly/openapi-core > minimatch 3.x/5.x/9.x",
-      "command_boundary": "只匹配受代码评审控制的仓库文件、样式及本地生成 OpenAPI 路径，不接收用户上传的匹配模式或远程规范。",
-      "expires_on": "2026-11-30",
-      "reason": "用户于 2026-11-03 接受此 moderate 公告的限时构建风险。恶意模式可能放大匹配工作量；修复版 11.0.1 的命名导出不兼容现有 Redocly 等调用的 CommonJS 函数接口。漏洞仍存在，不适用于线上输入或不可信仓库构建。"
+      "dependency_path": "@tarojs/cli > download-git-repo > download > decompress 4.2.1",
+      "command_boundary": "限现有 build/watch/test，不执行 taro create 远程模板下载和解包，不用于媒体或备份。",
+      "expires_on": "2027-01-12",
+      "reason": "不可信归档的路径或链接可能导致越界写入。现有构建不调用此解包路径，上游无兼容补丁。",
+      "build_only": {
+        "severity": "moderate",
+        "lock_sha256": "33475ea775c534ee4f4d8367a2c4b3747a8f2c660c289fdd1a8c4fc5213cc1b2",
+        "usage_sha256": "a484118ed65e252175de831ac20a48fc441045c1b46cd0a9acbab7df9df8ae70"
+      }
+    },
+    {
+      "id": "GHSA-jwp9-9v96-94mx",
+      "package": "decompress",
+      "scope": "development",
+      "dependency_path": "@tarojs/cli > download-git-repo > download > decompress 4.2.1",
+      "command_boundary": "限现有 build/watch/test，不执行 taro create 远程模板下载和解包，不用于媒体或备份。",
+      "expires_on": "2027-01-12",
+      "reason": "不可信归档的路径或链接可能导致越界写入。现有构建不调用此解包路径，上游无兼容补丁。",
+      "build_only": {
+        "severity": "moderate",
+        "lock_sha256": "33475ea775c534ee4f4d8367a2c4b3747a8f2c660c289fdd1a8c4fc5213cc1b2",
+        "usage_sha256": "a484118ed65e252175de831ac20a48fc441045c1b46cd0a9acbab7df9df8ae70"
+      }
     },
     {
       "id": "GHSA-hrh2-vp3x-79xf",
       "package": "decompress",
       "scope": "development",
       "dependency_path": "@tarojs/cli > download-git-repo > download > decompress 4.2.1",
-      "command_boundary": "模块可由 CLI 加载，但 PKUBA build/watch/test 不调用 create/update 的远程模板下载和解包；禁止使用此依赖解压不可信归档。",
-      "expires_on": "2026-11-30",
-      "reason": "用户于 2026-10-15 接受未调用模板解包路径的限时风险；不是漏洞修复，不适用于生产媒体、备份恢复或未来模板命令。",
+      "command_boundary": "限现有 build/watch/test，不执行 taro create 远程模板下载和解包，不用于媒体或备份。",
+      "expires_on": "2027-01-12",
+      "reason": "不可信归档的路径或链接可能导致越界写入。现有构建不调用此解包路径，上游无兼容补丁。",
       "build_only": {
         "severity": "critical",
-        "lock_sha256": "ef1856f287ae7cc553a1db28ad0da950e5299c310fb95eb573a92189933b4d6a",
+        "lock_sha256": "33475ea775c534ee4f4d8367a2c4b3747a8f2c660c289fdd1a8c4fc5213cc1b2",
         "usage_sha256": "a484118ed65e252175de831ac20a48fc441045c1b46cd0a9acbab7df9df8ae70"
       }
-    },
-    {
-      "id": "GHSA-67mh-4wv8-2f99",
-      "package": "esbuild",
-      "scope": "production-transitive",
-      "dependency_path": "@tarojs/helper / @tarojs/webpack5-runner > esbuild",
-      "command_boundary": "PKUBA 只调用 Taro webpack5 的 weapp build/watch，不启动 esbuild serve API。",
-      "expires_on": "2026-11-30",
-      "reason": "漏洞只影响可被浏览器访问的本地 esbuild 开发服务器；正式产物和 API 服务均不包含该服务器。"
-    },
-    {
-      "id": "GHSA-w5hq-g745-h8pq",
-      "package": "uuid",
-      "scope": "production-transitive",
-      "dependency_path": "@tarojs/taro / @tarojs/webpack5-runner > webpack-dev-server > sockjs > uuid",
-      "command_boundary": "PKUBA 不启动 H5 webpack-dev-server，也不调用 uuid v3/v5/v6 的 buffer 输出参数。",
-      "expires_on": "2026-11-30",
-      "reason": "受影响 API 只存在于未启动的 H5 开发服务器依赖链，不进入 weapp 产物或服务端运行时。"
-    },
-    {
-      "id": "GHSA-5c6j-r48x-rmvq",
-      "package": "serialize-javascript",
-      "scope": "development",
-      "dependency_path": "@tarojs/webpack5-runner > copy-webpack-plugin / css-minimizer-webpack-plugin > serialize-javascript",
-      "command_boundary": "仅序列化仓库构建的缓存键、CSS 内容/source map 和压缩选项，不接收线上业务或网络对象，不嵌入网页 script 标签。",
-      "expires_on": "2026-11-30",
-      "reason": "7.x 补丁超出上游 ^6 合同且窄 override 会造成 npm invalid；当前输入由代码评审和锁文件控制。"
-    },
-    {
-      "id": "GHSA-qj8w-gfj5-8c6v",
-      "package": "serialize-javascript",
-      "scope": "development",
-      "dependency_path": "@tarojs/webpack5-runner > copy-webpack-plugin / css-minimizer-webpack-plugin > serialize-javascript",
-      "command_boundary": "仅序列化仓库构建的缓存键、CSS 内容/source map 和压缩选项，不接收线上业务或网络对象，不嵌入网页 script 标签。",
-      "expires_on": "2026-11-30",
-      "reason": "构建参数规模和对象由仓库固定；等待 Taro runner 发布兼容的 7.0.5 依赖。"
-    },
-    {
-      "id": "GHSA-5j98-mcp5-4vw2",
-      "package": "glob",
-      "scope": "development",
-      "dependency_path": "@tarojs/cli > @tarojs/plugin-doctor > glob 10.2.6",
-      "command_boundary": "Taro build 只调用 validateConfig API；PKUBA 从不执行 glob CLI 的 -c/--cmd。",
-      "expires_on": "2026-11-30",
-      "reason": "漏洞只存在于 glob CLI shell:true 命令选项；强制 override 会令旧 Taro 依赖树 invalid。"
-    },
-    {
-      "id": "GHSA-mp2f-45pm-3cg9",
-      "package": "decompress",
-      "scope": "development",
-      "dependency_path": "@tarojs/cli > download-git-repo > download > decompress",
-      "command_boundary": "仅 taro create 远程模板下载可达；PKUBA build/watch/test 不调用 create。",
-      "expires_on": "2026-11-30",
-      "reason": "项目不处理 Taro 远程模板归档；上游依赖链没有兼容补丁，故以命令边界限时隔离。"
-    },
-    {
-      "id": "GHSA-h39j-r5qq-r9mm",
-      "package": "decompress",
-      "scope": "development",
-      "dependency_path": "@tarojs/cli > download-git-repo > download > decompress",
-      "command_boundary": "仅 taro create 远程模板下载可达；PKUBA build/watch/test 不调用 create。",
-      "expires_on": "2026-11-30",
-      "reason": "项目不处理 Taro 远程模板归档；正式备份恢复使用独立受审计脚本，不经过该包。"
-    },
-    {
-      "id": "GHSA-jwp9-9v96-94mx",
-      "package": "decompress",
-      "scope": "development",
-      "dependency_path": "@tarojs/cli > download-git-repo > download > decompress",
-      "command_boundary": "仅 taro create 远程模板下载可达；PKUBA build/watch/test 不调用 create。",
-      "expires_on": "2026-11-30",
-      "reason": "项目不处理 Taro 远程模板归档；正式媒体和归档服务不依赖该 Node 包。"
     },
     {
       "id": "GHSA-8jmw-wjr8-2x66",
       "package": "git-clone",
       "scope": "development",
-      "dependency_path": "@tarojs/cli > download-git-repo > git-clone",
-      "command_boundary": "仅 taro create 的远程 Git 模板分支可达；PKUBA build/watch/test 不调用 create。",
-      "expires_on": "2026-11-30",
-      "reason": "项目不把用户输入交给该命令，也不使用远程模板创建入口；上游无兼容补丁。"
+      "dependency_path": "@tarojs/cli > download-git-repo > git-clone 0.2.0",
+      "command_boundary": "限现有 build/watch/test，不执行 taro create 的远程 Git 模板命令。",
+      "expires_on": "2027-01-12",
+      "reason": "不可信参数可能导致命令注入。项目不向该命令提供仓库地址或参数，上游无兼容补丁。",
+      "build_only": {
+        "severity": "high",
+        "lock_sha256": "33475ea775c534ee4f4d8367a2c4b3747a8f2c660c289fdd1a8c4fc5213cc1b2",
+        "usage_sha256": "a484118ed65e252175de831ac20a48fc441045c1b46cd0a9acbab7df9df8ae70"
+      }
+    },
+    {
+      "id": "GHSA-c6wh-w8c3-cv3g",
+      "package": "glob",
+      "scope": "development",
+      "dependency_path": "scss-bundle > globs / miniprogram-simulate > miniprogram-compiler / download-git-repo or flat-cache > rimraf > glob 7.2.3",
+      "command_boundary": "只处理评审过的仓库路径和匹配规则，不依赖绝对 ignore 模式隔离私有文件。",
+      "expires_on": "2027-01-12",
+      "reason": "含花括号的工作路径可能导致绝对排除规则失效。globs 和 rimraf 依赖 7.x 的回调接口，无法直接切换至 14.x。",
+      "build_only": {
+        "severity": "moderate",
+        "lock_sha256": "33475ea775c534ee4f4d8367a2c4b3747a8f2c660c289fdd1a8c4fc5213cc1b2",
+        "usage_sha256": "a484118ed65e252175de831ac20a48fc441045c1b46cd0a9acbab7df9df8ae70"
+      }
     },
     {
       "id": "GHSA-pfrx-2q88-qq97",
       "package": "got",
       "scope": "development",
-      "dependency_path": "@tarojs/cli > download/latest-version > got",
-      "command_boundary": "仅 taro create/update 的模板或版本查询可达；PKUBA build/watch/test 不调用这些命令。",
-      "expires_on": "2026-11-30",
-      "reason": "项目构建不接受重定向 URL，也不运行 Taro 更新命令；强升旧 CLI 网络栈会破坏兼容。"
-    },
-    {
-      "id": "GHSA-vcc3-ghjq-m6fr",
-      "package": "decode-uri-component",
-      "scope": "development",
-      "dependency_path": "@tarojs/cli > download/latest-version > got > cacheable-request > normalize-url > query-string > decode-uri-component",
-      "command_boundary": "仅 taro create/update 网络请求可达；PKUBA build/watch/test 不调用这些命令。",
-      "expires_on": "2026-11-30",
-      "reason": "常规构建不解析远程模板或版本查询 URL，恶意百分号输入不可达。"
+      "dependency_path": "@tarojs/cli > download-git-repo > download > got 8.3.2 / @tarojs/cli > latest-version > package-json > got 9.6.0",
+      "command_boundary": "限现有 build/watch/test，不执行 Taro 远程模板创建或更新命令，不接受外部重定向地址。",
+      "expires_on": "2027-01-12",
+      "reason": "恶意重定向可指向本地套接字。修复版本与上游旧请求选项不兼容。",
+      "build_only": {
+        "severity": "moderate",
+        "lock_sha256": "33475ea775c534ee4f4d8367a2c4b3747a8f2c660c289fdd1a8c4fc5213cc1b2",
+        "usage_sha256": "a484118ed65e252175de831ac20a48fc441045c1b46cd0a9acbab7df9df8ae70"
+      }
     },
     {
       "id": "GHSA-pfq8-rq6v-vf5m",
       "package": "html-minifier",
       "scope": "development",
-      "dependency_path": "@tarojs/webpack5-runner > html-minifier",
-      "command_boundary": "仅在 weapp 编译时处理仓库评审过的生成模板，不接收运行时或网络 HTML。",
-      "expires_on": "2026-11-30",
-      "reason": "受影响正则的输入受仓库和 CI 约束；该废弃包没有原位补丁，等待 Taro runner 替换。"
+      "dependency_path": "@tarojs/webpack5-runner > html-minifier 4.0.0",
+      "command_boundary": "限受控仓库生成的微信模板，未启用 minifyXML.collapseWhitespace，不接收外部 HTML。",
+      "expires_on": "2027-01-12",
+      "reason": "不可信模板可能触发正则回溯并耗尽构建资源。runner 同步 require，5.x 仅导出 import 入口。",
+      "build_only": {
+        "severity": "high",
+        "lock_sha256": "33475ea775c534ee4f4d8367a2c4b3747a8f2c660c289fdd1a8c4fc5213cc1b2",
+        "usage_sha256": "a484118ed65e252175de831ac20a48fc441045c1b46cd0a9acbab7df9df8ae70"
+      }
     },
     {
-      "id": "GHSA-7fh5-64p2-3v2j",
-      "package": "postcss",
+      "id": "GHSA-9wmg-23wv-h297",
+      "package": "html-minifier",
       "scope": "development",
-      "dependency_path": "@tarojs/webpack5-runner > miniprogram-simulate > postcss 7",
-      "command_boundary": "只在显式 config.prerender 时由 miniprogram-simulate 使用；PKUBA 未配置 prerender。",
-      "expires_on": "2026-11-30",
-      "reason": "正常 weapp 构建不会加载该 PostCSS 7 实例；生产 CSS 使用另一条受维护的 PostCSS 链。"
-    },
-    {
-      "id": "GHSA-qx2v-qp2m-jg93",
-      "package": "postcss",
-      "scope": "development",
-      "dependency_path": "@tarojs/webpack5-runner > miniprogram-simulate > postcss 7",
-      "command_boundary": "只在显式 config.prerender 时由 miniprogram-simulate 使用；PKUBA 未配置 prerender。",
-      "expires_on": "2026-11-30",
-      "reason": "未启用的 prerender 模拟器不处理 CSS，也不会把输出插入网页运行时。"
-    },
-    {
-      "id": "GHSA-6g55-p6wh-862q",
-      "package": "postcss",
-      "scope": "development",
-      "dependency_path": "@tarojs/webpack5-runner > miniprogram-simulate > postcss 7",
-      "command_boundary": "只在显式 config.prerender 时由 miniprogram-simulate 使用；PKUBA 未配置 prerender。",
-      "expires_on": "2026-11-30",
-      "reason": "未启用的 prerender 模拟器不会读取 sourceMappingURL 或任何外部 CSS。"
-    },
-    {
-      "id": "GHSA-fxqj-rqcc-2cmp",
-      "package": "postcss",
-      "scope": "development",
-      "dependency_path": "@tarojs/webpack5-runner > miniprogram-simulate > postcss 7",
-      "command_boundary": "只在显式 config.prerender 时由 miniprogram-simulate 使用；PKUBA 未配置 prerender。",
-      "expires_on": "2026-11-30",
-      "reason": "未启用的 prerender 模拟器不会加载前置 source map；不能用 PostCSS 8 强覆写旧模拟器。"
-    },
-    {
-      "id": "GHSA-r28c-9q8g-f849",
-      "package": "postcss",
-      "scope": "development",
-      "dependency_path": "@tarojs/webpack5-runner > miniprogram-simulate > postcss 7",
-      "command_boundary": "只在显式 config.prerender 时由 miniprogram-simulate 使用；PKUBA 未配置 prerender。",
-      "expires_on": "2026-11-30",
-      "reason": "未启用的 prerender 模拟器不会读取 CSS source map 路径；生产产物不包含该工具。"
-    },
-    {
-      "id": "GHSA-m5mm-p8h7-m29v",
-      "package": "serialize-javascript",
-      "scope": "development",
-      "dependency_path": "@tarojs/webpack5-runner > copy-webpack-plugin / css-minimizer-webpack-plugin > serialize-javascript 6.0.2",
-      "command_boundary": "仅序列化仓库构建的缓存键、CSS 内容/source map 和压缩选项，不接收线上业务或网络对象，不嵌入网页 script 标签。",
-      "expires_on": "2026-11-30",
-      "reason": "用户于 2026-10-27 接受此低危公告的限时构建风险。利用要求攻击者控制函数 toString 输出并嵌入 HTML script 标签；当前调用链不满足。修复版 7.1.3 超出两个插件的 ^6.0.2 合同；漏洞仍存在，未扩大到运行时用途。"
+      "dependency_path": "@tarojs/webpack5-runner > html-minifier 4.0.0",
+      "command_boundary": "限受控仓库生成的微信模板，未启用 minifyXML.collapseWhitespace，不接收外部 HTML。",
+      "expires_on": "2027-01-12",
+      "reason": "不可信模板可能触发正则回溯并耗尽构建资源。runner 同步 require，5.x 仅导出 import 入口。",
+      "build_only": {
+        "severity": "high",
+        "lock_sha256": "33475ea775c534ee4f4d8367a2c4b3747a8f2c660c289fdd1a8c4fc5213cc1b2",
+        "usage_sha256": "a484118ed65e252175de831ac20a48fc441045c1b46cd0a9acbab7df9df8ae70"
+      }
     }
   ]
 }

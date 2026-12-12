@@ -11,7 +11,11 @@ from typing import Any
 from pydantic import ValidationError
 
 from core.models import Game, RosterPlayer
-from core.scoresheet_v2.models import MANUAL_TABLE_PERSONNEL_RUN_ID, ScoresheetDocument
+from core.scoresheet_v2.models import (
+    MANUAL_TABLE_PERSONNEL_RUN_ID,
+    ScoresheetDocument,
+    supported_document,
+)
 from core.scoresheet_v2.scoring import derive_score_events
 from core.scoresheet_v2.validation import validate_document as validate_v2_document
 
@@ -214,11 +218,12 @@ def new_document(
     *,
     document_id: str = "pending",
     source: dict[str, Any] | None = None,
+    rules_profile: str = RULE_PROFILE,
 ) -> dict[str, Any]:
     now = _utc_now()
     document = {
         "schema_version": SCHEMA_VERSION,
-        "rules_profile": RULE_PROFILE,
+        "rules_profile": rules_profile,
         "id": document_id,
         "revision": 0,
         "template_id": TEMPLATE_ID,
@@ -264,19 +269,40 @@ def new_document(
 
 def _old_foul(entry: Any, slot: int) -> dict[str, Any] | None:
     raw = entry.get("code") if isinstance(entry, dict) else entry
-    token = str(raw or "").strip()
-    match = re.fullmatch(r"\(?([A-Z]+)\)?([123]|c)?", token)
-    if not match:
+    if not raw:
         return None
+    match = re.fullmatch(r"(?:\(([A-Z]+)\)|([A-Z]+))([123]|c)?", str(raw).strip())
+    if not match:
+        raise ScoresheetDocumentError(
+            "LEGACY_FOUL_UNSUPPORTED", "旧表含有无法转换的犯规记号，请保留原表核对。"
+        )
+    suffix = match[3] or ""
+    fields = entry if isinstance(entry, dict) else {}
     return {
-        "slot": slot,
-        "code": match.group(1),
-        "catalog_id": None,
-        "mark_style": "circled" if token.startswith("(") else "plain",
-        "free_throws": int(match.group(2)) if (match.group(2) or "").isdigit() else None,
-        "cancelled": match.group(2) == "c",
-        "period": None,
+        "slot": fields.get("slot", slot),
+        "code": match[1] or match[2],
+        "catalog_id": fields.get("catalog_id"),
+        "mark_style": fields.get("mark_style", "circled" if match[1] else "plain"),
+        "free_throws": fields.get("free_throws", int(suffix) if suffix.isdigit() else None),
+        "cancelled": fields.get("cancelled", suffix == "c"),
+        "period": fields.get("period"),
     }
+
+
+def _legacy_foul_row(values, markers, limit):
+    formal, post = [], []
+    for slot, value in enumerate(values or [], 1):
+        parsed = _old_foul(value, slot)
+        if parsed:
+            if parsed["slot"] <= limit:
+                formal.append(parsed)
+            else:
+                post.append({**parsed, "slot": parsed["slot"] - limit})
+    for slot, value in enumerate(markers or [], 1):
+        parsed = _old_foul(value, slot)
+        if parsed and parsed not in post:
+            post.append(parsed)
+    return formal, post
 
 
 def _convert_old_document(
@@ -299,11 +325,7 @@ def _convert_old_document(
         for index, player in enumerate(players[:12], 1):
             if not isinstance(player, dict):
                 continue
-            fouls = [
-                parsed
-                for slot, value in enumerate(player.get("fouls") or [], 1)
-                if (parsed := _old_foul(value, slot)) is not None
-            ][:5]
+            fouls, post = _legacy_foul_row(player.get("fouls"), player.get("post_foul_markers"), 5)
             target["players"].append(
                 {
                     "row": index,
@@ -319,7 +341,7 @@ def _convert_old_document(
                         else "none"
                     ),
                     "fouls": fouls,
-                    "post_foul_markers": [],
+                    "post_foul_markers": post,
                 }
             )
         for scope, values in (old_team.get("timeouts") or {}).items():
@@ -334,6 +356,12 @@ def _convert_old_document(
                 target["team_fouls"].append({"period": int(period), "count": min(4, len(values))})
         for role in ("head_coach", "assistant_coach"):
             value = old_team.get(role)
+            prefix = "coach" if role == "head_coach" else "assistant_coach"
+            record = value if isinstance(value, dict) else {}
+            target[f"{prefix}_fouls"], target[f"{prefix}_post_foul_markers"] = _legacy_foul_row(
+                old_team.get(f"{prefix}_fouls", record.get("fouls")),
+                old_team.get(f"{prefix}_post_foul_markers", record.get("post_foul_markers")), 3,
+            )
             target[role] = (
                 str(value.get("name") or "") if isinstance(value, dict) else str(value or "")
             )
@@ -421,6 +449,8 @@ def ensure_v2_document(
         payload = copy.deepcopy(document)
         if document_id:
             payload["id"] = document_id
+        if not supported_document(payload):
+            return payload
         return _canonicalize_derived_fields(payload)
     if not prior:
         raise ScoresheetDocumentError("DRAFT_SCHEMA_INVALID", "旧版记录表缺少比赛先验，无法迁移。")
@@ -505,6 +535,7 @@ def _preserve_server_fields(
 ) -> dict[str, Any]:
     prepared = copy.deepcopy(incoming)
     for field in (
+        "schema_version",
         "id",
         "revision",
         "template_id",
@@ -716,6 +747,10 @@ def _canonicalize_derived_fields(document: dict[str, Any]) -> dict[str, Any]:
 def _assert_editable_path(
     document: dict[str, Any], path: str, *, operation: str, value: Any
 ) -> None:
+    if path.split("/", 2)[1] in {"schema_version", "rules_profile"}:
+        raise ScoresheetDocumentError(
+            "SCORESHEET_FIELD_LOCKED", "记录表格式及赛季规则由服务端确定。"
+        )
     locked_paths = set((document.get("game_prior") or {}).get("locked_paths") or [])
     if path in locked_paths:
         raise ScoresheetDocumentError(
@@ -882,7 +917,12 @@ def _computed(document: ScoresheetDocument, roster_snapshot: dict[str, Any]) -> 
     return {"team_totals": totals, "period_totals": dict(periods), "player_points": player_points}
 
 
-def validate_document(document: dict[str, Any], roster_snapshot: dict[str, Any]) -> dict[str, Any]:
+def validate_document(
+    document: dict[str, Any],
+    roster_snapshot: dict[str, Any],
+    *,
+    check_disqualification: bool = True,
+) -> dict[str, Any]:
     from django.conf import settings
 
     try:
@@ -900,26 +940,13 @@ def validate_document(document: dict[str, Any], roster_snapshot: dict[str, Any])
         }
         return {"errors": [issue], "warnings": [], "computed": {}}
     rule_path = settings.BASE_DIR / "core" / "assets" / "scoresheet" / "rule_profiles.json"
-    report = validate_v2_document(model, rule_path)
+    report = validate_v2_document(model, rule_path, check_disqualification=check_disqualification)
     rows = [_target_issue(issue) for issue in report.issues]
     return {
         "errors": [row for row in rows if row["severity"] == "ERROR"],
         "warnings": [row for row in rows if row["severity"] == "WARNING"],
         "computed": _computed(model, roster_snapshot),
     }
-
-
-def _canonical_foul(value: Any, slot: int) -> dict[str, Any] | None:
-    if isinstance(value, dict) and value.get("code"):
-        payload = copy.deepcopy(value)
-        payload.setdefault("slot", slot)
-        payload.setdefault("catalog_id", None)
-        payload.setdefault("mark_style", "plain")
-        payload.setdefault("free_throws", None)
-        payload.setdefault("cancelled", False)
-        payload.setdefault("period", None)
-        return payload
-    return _old_foul(value, slot)
 
 
 def _merge_recognized_team(
@@ -962,14 +989,11 @@ def _merge_recognized_team(
                 if player.get("appeared")
                 else "none"
             )
-        if "fouls" in player:
-            target["fouls"] = [
-                foul
-                for slot, value in enumerate(player.get("fouls") or [], 1)
-                if (foul := _canonical_foul(value, slot)) is not None
-            ][:5]
-        if "post_foul_markers" in player:
-            target["post_foul_markers"] = copy.deepcopy(player["post_foul_markers"])
+        if "fouls" in player or "post_foul_markers" in player:
+            target["fouls"], target["post_foul_markers"] = _legacy_foul_row(
+                player.get("fouls", target["fouls"]),
+                player.get("post_foul_markers", target.get("post_foul_markers")), 5,
+            )
     merged["players"] = sorted(merged.get("players", []), key=lambda row: row.get("row", 99))[:12]
     return merged
 

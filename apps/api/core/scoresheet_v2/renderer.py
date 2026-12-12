@@ -67,6 +67,7 @@ def _line(
     width: float = 1.0,
     *,
     field_id: str = "",
+    svg_cap: str = "round",
 ) -> Primitive:
     return {
         "type": "line",
@@ -76,6 +77,7 @@ def _line(
         "y2": y2,
         "width": width,
         "field_id": field_id,
+        "svg_cap": svg_cap,
     }
 
 
@@ -131,47 +133,37 @@ def _foul_primitives(
 ) -> list[Primitive]:
     center_x = (x1 + x2) / 2
     code = foul.code.value
-    base_x = center_x - (0.7 * scale if foul.free_throws else 0.0)
-    result = [
-        _text(
-            base_x,
-            center_y + 2.5 * scale,
-            code,
-            7.2 * scale,
-            anchor="middle",
-            field_id=field_id,
-        )
-    ]
-    if foul.mark_style == FoulMarkStyle.CIRCLED:
-        result.append(
-            _circle(
-                base_x,
-                center_y,
-                (5.0 if len(code) == 1 else 6.0) * scale,
-                max(0.45, 0.8 * scale),
-                field_id=f"{field_id}.circle",
-            )
-        )
+    circled = foul.mark_style == FoulMarkStyle.CIRCLED
+    suffix = "c" if foul.cancelled else str(foul.free_throws or "")
+    if circled:
+        # Appendix B.8 plate: circle the whole mark, including its penalty subscript.
+        radius_units = 5.2 if len(code) == 1 else 6.2
+        scale = min(scale, (x2 - x1 - 0.8) / (2 * radius_units))
+        base_x = center_x - (1.05 * scale if suffix else 0)
+        result = [
+            _text(base_x, center_y + 2.1 * scale, code, 6.8 * scale,
+                  anchor="middle", field_id=field_id),
+            _circle(center_x, center_y, radius_units * scale, max(0.35, 0.75 * scale),
+                    field_id=f"{field_id}.circle"),
+        ]
+        if suffix:
+            result.append(_text(
+                center_x + (2.35 if len(code) == 1 else 3.35) * scale,
+                center_y + (2.1 if foul.cancelled else 3.15) * scale,
+                suffix, 3.6 * scale, anchor="middle", field_id=field_id,
+            ))
+        return result
+
+    base_x = center_x - (0.7 * scale if foul.free_throws else 0)
+    result = [_text(base_x, center_y + 2.5 * scale, code, 7.2 * scale,
+                    anchor="middle", field_id=field_id)]
     if foul.free_throws:
-        result.append(
-            _text(
-                center_x + 3.0 * scale,
-                center_y + 4.2 * scale,
-                str(foul.free_throws),
-                4.1 * scale,
-                field_id=field_id,
-            )
-        )
-    if foul.cancelled:
-        # FIBA calls for a small c "beside" the code. It shares the baseline: Pc, not P₂ᶜ.
-        result[0] = _text(
-            center_x,
-            center_y + 2.5 * scale,
-            f"{code}c",
-            (6.9 if len(code) == 1 else 6.2) * scale,
-            anchor="middle",
-            field_id=field_id,
-        )
+        result.append(_text(center_x + 3.0 * scale, center_y + 4.2 * scale,
+                            suffix, 4.1 * scale, field_id=field_id))
+    elif foul.cancelled:
+        result[0] = _text(center_x, center_y + 2.5 * scale, f"{code}c",
+                          (6.9 if len(code) == 1 else 6.2) * scale,
+                          anchor="middle", field_id=field_id)
     return result
 
 
@@ -182,14 +174,17 @@ def _post_foul_primitives(
     center_y: float,
     field_id: str,
 ) -> list[Primitive]:
-    ordered = sorted(markers, key=lambda marker: marker.slot)[:2]
+    ordered = sorted(markers, key=lambda marker: marker.slot)
     if not ordered:
         return []
     width = x2 - x1
     centers = [(x1 + x2) / 2] if len(ordered) == 1 else [x1 + width * 0.29, x1 + width * 0.72]
+    if len(ordered) > 2:
+        centers = [x1 + width * (i + 0.5) / len(ordered) for i in range(len(ordered))]
+    scale = 0.82 if len(ordered) == 1 else min(0.62, 1.65 / len(ordered))
     result: list[Primitive] = []
     for marker, marker_x in zip(ordered, centers, strict=True):
-        span = 8.0 if len(ordered) == 1 else width * 0.48
+        span = 8.0 if len(ordered) == 1 else min(width * 0.48, width / len(ordered))
         result.extend(
             _foul_primitives(
                 marker,
@@ -197,7 +192,7 @@ def _post_foul_primitives(
                 marker_x + span / 2,
                 center_y,
                 f"{field_id}.{marker.slot}",
-                scale=0.82 if len(ordered) == 1 else 0.62,
+                scale=scale,
             )
         )
     return result
@@ -375,13 +370,17 @@ def _team_primitives(
                 )
 
         fouls_by_slot = {foul.slot: foul for foul in player.fouls}
+        last_foul_slot = max(fouls_by_slot, default=0)
         for slot, (x1, x2) in enumerate(columns["fouls"], start=1):
-            foul_id = f"{prefix}.foul.{slot}"
             foul = fouls_by_slot.get(slot)
             if foul:
-                result.extend(_foul_primitives(foul, x1, x2, center_y, foul_id))
-            elif slot > len(player.fouls):
-                result.append(_line(x1 + 1.2, center_y, x2 - 1.2, center_y, 0.85, field_id=foul_id))
+                result.extend(_foul_primitives(foul, x1, x2, center_y, f"{prefix}.foul.{slot}"))
+            elif slot == last_foul_slot + 1:
+                edges = columns["foul_closure_edges"]
+                result.append(_line(
+                    edges[slot - 1], center_y, edges[-1], center_y, 1.1,
+                    field_id=f"{prefix}.foul.unused", svg_cap="butt",
+                ))
 
         post_x1, post_x2 = columns["post_foul"]
         result.extend(
@@ -720,7 +719,7 @@ def render_svg(document: ScoresheetDocument) -> str:
             elements.append(
                 f'<line data-field-id="{field}" x1="{primitive["x1"]}" y1="{primitive["y1"]}" '
                 f'x2="{primitive["x2"]}" y2="{primitive["y2"]}" stroke="{INK}" '
-                f'stroke-width="{primitive["width"]}" stroke-linecap="round" />'
+                f'stroke-width="{primitive["width"]}" stroke-linecap="{primitive["svg_cap"]}" />'
             )
         elif primitive["type"] == "circle":
             elements.append(

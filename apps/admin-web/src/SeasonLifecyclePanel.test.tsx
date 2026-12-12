@@ -8,6 +8,8 @@ import { SeasonLifecyclePanel } from "./SeasonLifecyclePanel";
 type AdminClient = ReturnType<typeof createAdminClient>;
 
 const configuration: SeasonConfiguration = {
+  scoresheet_rules: "fiba_2024",
+  scoresheet_rules_locked: false,
   period_management_enabled: true,
   id: "10000000-0000-0000-0000-000000000001",
   name: "2027 北大杯",

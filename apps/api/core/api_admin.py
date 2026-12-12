@@ -399,6 +399,8 @@ class OverCapacityOut(Schema):
 
 
 class SeasonConfigurationOut(Schema):
+    scoresheet_rules: str
+    scoresheet_rules_locked: bool
     id: UUID
     name: str
     competition_type: str
@@ -452,6 +454,7 @@ class CapacityLedgerRowOut(Schema):
 
 
 class CreateSeasonIn(Schema):
+    scoresheet_rules: str | None = None
     name: str
     competition_type: str
     year: int
@@ -497,6 +500,7 @@ class ScheduleSlotFamilyIn(Schema):
 
 
 class UpdateSeasonConfigurationIn(Schema):
+    scoresheet_rules: str | None = None
     expected_version: int
     name: str
     competition_type: str
@@ -514,6 +518,7 @@ class UpdateSeasonConfigurationIn(Schema):
 
 
 class PreviewSeasonConfigurationIn(Schema):
+    scoresheet_rules: str | None = None
     expected_version: int
     name: str
     competition_type: str
@@ -644,6 +649,8 @@ def _admin_account_error(error: AdminAccountError):
 def _season_management_error(error: SeasonManagementError):
     if error.code in {
         "VERSION_CONFLICT",
+        "SCORESHEET_RULES_LOCKED",
+        "SCORESHEET_RULES_NOT_ACTIVE",
         "SEASON_LOCKED",
         "RESOURCE_IN_USE",
         "CAPACITY_BELOW_OCCUPANCY",
@@ -894,6 +901,7 @@ def create_admin_season(request: HttpRequest, payload: CreateSeasonIn):
             starts_on=payload.starts_on,
             ends_on=payload.ends_on,
             template_season_id=payload.template_season_id,
+            scoresheet_rules=payload.scoresheet_rules,
         )
     except SeasonManagementError as error:
         return _season_management_error(error)

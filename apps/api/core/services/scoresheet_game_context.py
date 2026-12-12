@@ -19,6 +19,7 @@ from core.scoresheet_schema_v2 import (
     roster_prior_snapshot,
     validate_document,
 )
+from core.services.scoresheet_rules import scoresheet_rules_active
 
 CONTEXT_SALT = "pkuba.scoresheet.game-context.v1"
 CONTEXT_MAX_AGE = 600
@@ -311,7 +312,10 @@ def validation_with_context(sheet: GameScoresheet, context: dict[str, Any]) -> d
                 match_roster[team["side"]].append(
                     {**match, "jersey_number": player.get("jersey_number")}
                 )
-    report = validate_document(sheet.draft, match_roster)
+    # Before 0052 the retained editor cannot record GD in a formal cell or confirm dual roles.
+    report = validate_document(
+        sheet.draft, match_roster, check_disqualification=scoresheet_rules_active()
+    )
     review = context_review(sheet, context)
     if review["required"]:
         report["errors"].append(
