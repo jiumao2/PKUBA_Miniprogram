@@ -874,7 +874,13 @@ if [[ $backup_cleanup_safe == 1 ]]; then
 else
   echo "Cleanup warning: release worktrees were retained because backup validation was incomplete." >&2
 fi
-docker image prune --force \
-  --filter "label=org.opencontainers.image.source=https://github.com/jiumao2/PKUBA_Miniprogram" \
-  >/dev/null || echo "Cleanup warning: PKUBA image prune failed" >&2
+# Keep the exact images required by the app slots and all verified recovery
+# pairs. A cleanup failure must not roll back a completed deployment.
+if [[ $backup_cleanup_safe == 1 && $valid_backup_count -gt 0 ]]; then
+  python3 -I "$release_dir/scripts/prod/cleanup-release-images.py" \
+    "$deploy_root" "$release_tag" "${!retained_release_tags[@]}" \
+    || echo "Cleanup warning: PKUBA release image cleanup incomplete" >&2
+else
+  echo "Cleanup warning: retained release images because backup validation was incomplete." >&2
+fi
 set -e

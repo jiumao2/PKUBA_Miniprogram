@@ -571,7 +571,7 @@ mkdir -p "$repository/scripts/prod"
 for helper in check-app-capability.sh parse-release-contract.sh \
   derive-release-capability.sh parse-release-state.sh validate-release-identity.sh \
   recover-release-transaction.sh acquire-deploy-lock.py fence-deploy-writers.sh \
-  verify-paired-backup.py probe-gateway-redirects.sh; do
+  verify-paired-backup.py cleanup-release-images.py probe-gateway-redirects.sh; do
   cp "$script_dir/$helper" "$repository/scripts/prod/$helper"
 done
 cat >"$repository/infra/release-contract.env" <<'EOF'
@@ -629,6 +629,29 @@ cat >"$fixture/fake-bin/docker" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >>"$PKUBA_FAKE_DOCKER_LOG"
+# Exercise the actual digest-pull representation and stopped-container checks.
+if [[ ${1:-} == image && ${2:-} == ls ]]; then
+  if [[ -n ${PKUBA_TEST_RELEASE_IMAGES:-} ]]; then
+    python3 -c 'import json,sys; print(*(i["Id"] for i in json.load(open(sys.argv[1]))),sep="\n")' \
+      "$PKUBA_TEST_RELEASE_IMAGES"
+  fi
+  exit 0
+fi
+if [[ -n ${PKUBA_TEST_RELEASE_IMAGES:-} ]]; then
+  case "$1 $2" in
+    'image inspect')
+      if [[ ${3:-} == sha256:* ]]; then cat "$PKUBA_TEST_RELEASE_IMAGES"; exit 0; fi ;;
+    'ps -aq')
+      if [[ ${3:-} == --no-trunc ]]; then printf '%064d\n' 9; exit 0; fi ;;
+    'container inspect')
+      [[ ${PKUBA_TEST_FAIL_INVENTORY:-0} == 0 ]] || exit 3
+      printf 'sha256:%064d\n' 5
+      exit 0 ;;
+    'image rm')
+      [[ ${PKUBA_TEST_FAIL_IMAGE_RM:-0} == 0 ]] || exit 4
+      exit 0 ;;
+  esac
+fi
 if [[ ${1:-} == image && ${2:-} == inspect ]]; then
   if [[ ${3:-} == --format ]]; then
     image=${!#}
@@ -2191,9 +2214,87 @@ cat >"$state_root/upstreams.caddy" <<'EOF'
     reverse_proxy pkuba-blue-web:8080
 }
 EOF
+# Unused digest-only API and web images should be removed. Containerd also
+# puts the full digest in RepoTags. Do not treat that as a named tag.
+export PKUBA_TEST_RELEASE_IMAGES="$fixture/images.json"
+python3 - "$PKUBA_TEST_RELEASE_IMAGES" "$api_one" "$web_two" "$api_six" "$web_eight" <<'PY'
+import json
+import sys
+
+def image(n, role="api", release="v1.2.2", ref=None):
+    key = f"sha256:{n:064}"
+    digest = ref or f"ghcr.io/jiumao2/pkuba-{role}@{key}"
+    return {
+        "Id": key, "RepoDigests": [digest], "RepoTags": [digest],
+        "Config": {"Labels": {
+            "org.opencontainers.image.source": "https://github.com/jiumao2/PKUBA_Miniprogram",
+            "org.opencontainers.image.version": release,
+            "org.opencontainers.image.revision": "a" * 40,
+        }},
+    }
+
+images = [
+    image(1), dict(image(2, "web"), RepoTags=None),
+    image(3, release="v1.2.3"), image(4, release="v1.2.4"),
+    image(5),  # stopped container
+    image(6, release="v1.10.0"), image(7, "postgres"), image(8, "caddy"),
+    dict(image(9), RepoTags=["local:manual"]),
+    dict(image(10), RepoDigests=image(10)["RepoDigests"] + image(10, "web")["RepoDigests"]),
+    dict(image(11), Config={"Labels": {}}), image(12, release="unknown"),
+    # Protect exact digests even if an image label disagrees with its backup.
+    *(image(i, ref=ref) for i, ref in enumerate(sys.argv[2:], 13)),
+]
+with open(sys.argv[1], "w") as f:
+    json.dump(images, f)
+PY
 : >"$docker_log"
 run_deploy bash "$script_dir/deploy-blue-green.sh" \
   v1.2.4 "$commit_two" "$api_two" "$web_two" >/dev/null
+
+assert_release_image_cleanup() {
+  ! grep -Eq '^image prune|^system prune|^volume (prune|rm)' "$docker_log" || return 1
+  diff -u <(printf 'image rm --no-prune ghcr.io/jiumao2/pkuba-api@sha256:%064d\n' 1
+    printf 'image rm --no-prune ghcr.io/jiumao2/pkuba-web@sha256:%064d\n' 2) \
+    <(grep '^image rm ' "$docker_log")
+}
+assert_release_image_cleanup
+
+# Missing inventory must stop before deletion. An image in use at removal
+# time must not result in a forced retry or a fallback sweep.
+cleanup_images() {
+  run_deploy "$@" python3 "$script_dir/acquire-deploy-lock.py" \
+    --state-dir "$state_root" -- python3 -I "$script_dir/cleanup-release-images.py" \
+    "$fixture/deploy" v1.2.4 v1.2.3 v1.2.4 v1.2.6 v1.2.7 v1.2.8
+}
+# An incomplete backup still protects its previous image. A missing field
+# prevents the whole cleanup instead of silently reducing the keep set.
+incomplete="$fixture/deploy/backups/20260801T000000Z-pre-v1.2.3"
+mkdir "$incomplete"
+write_state "$incomplete/previous-release.env" blue v1.2.2 "$commit_one" \
+  "$(printf 'ghcr.io/jiumao2/pkuba-api@sha256:%064d' 1)" "$web_one" \
+  "$release_root/v1.2.3" reschedule-route-v1
+: >"$docker_log"
+cleanup_images >/dev/null
+[[ $(grep -c '^image rm ' "$docker_log") == 1 ]]
+grep -Fqx "$(printf 'image rm --no-prune ghcr.io/jiumao2/pkuba-web@sha256:%064d' 2)" "$docker_log"
+: >"$incomplete/previous-release.env"
+: >"$docker_log"
+if cleanup_images 2>/dev/null; then exit 1; fi
+[[ ! -s $docker_log ]]
+rm -- "$incomplete/previous-release.env"
+rmdir "$incomplete"
+touch "$state_root/maintenance.enabled"
+if cleanup_images 2>/dev/null; then exit 1; fi
+[[ ! -s $docker_log ]]
+rm -- "$state_root/maintenance.enabled"
+: >"$docker_log"
+if cleanup_images PKUBA_TEST_FAIL_INVENTORY=1 2>/dev/null; then exit 1; fi
+[[ $(grep -c '^image rm ' "$docker_log") == 0 ]]
+: >"$docker_log"
+if cleanup_images PKUBA_TEST_FAIL_IMAGE_RM=1 2>/dev/null; then exit 1; fi
+[[ $(grep -c '^image rm ' "$docker_log") == 1 ]]
+grep -Fqx "$(printf 'image rm --no-prune ghcr.io/jiumao2/pkuba-api@sha256:%064d' 1)" "$docker_log"
+unset PKUBA_TEST_RELEASE_IMAGES
 
 mapfile -t retained_backup_dirs < <(
   find "$fixture/deploy/backups" -mindepth 2 -maxdepth 2 \
