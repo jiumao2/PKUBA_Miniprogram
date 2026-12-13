@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from core.models import EmailOutbox
 
-PUBLIC_MAILBOX = "pkubaoutward@163.com"
+PUBLIC_MAILBOX = "pkubaoutward@126.com"
 
 
 def enqueue_public_mail(

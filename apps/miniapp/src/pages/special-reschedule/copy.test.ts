@@ -8,7 +8,8 @@ describe("special reschedule staff email", () => {
     const notify = vi.fn().mockResolvedValue(undefined);
 
     await expect(copyStaffEmail(copy, notify)).resolves.toBe(true);
-    expect(copy).toHaveBeenCalledWith({ data: STAFF_EMAIL });
+    expect(STAFF_EMAIL).toBe("pkubaoutward@126.com");
+    expect(copy).toHaveBeenCalledWith({ data: "pkubaoutward@126.com" });
     expect(notify).toHaveBeenCalledWith({ title: "公邮已复制", icon: "success" });
   });
 

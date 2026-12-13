@@ -12,6 +12,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from core.models import EmailOutbox
+from core.services.email_outbox import PUBLIC_MAILBOX
 from core.services.inbox_tasks import create_email_failure_tasks
 from core.services.system_write_fence import (
     SystemWriteFenceActive,
@@ -45,7 +46,8 @@ class Command(BaseCommand):
     @transaction.atomic
     def claim_one(self):
         now = timezone.now()
-        EmailOutbox.objects.filter(
+        queue = EmailOutbox.objects.filter(recipient=PUBLIC_MAILBOX)
+        queue.filter(
             status=EmailOutbox.Status.SENDING,
             updated_at__lt=now - timedelta(minutes=15),
         ).update(
@@ -55,7 +57,7 @@ class Command(BaseCommand):
             updated_at=now,
         )
         message = (
-            EmailOutbox.objects.select_for_update(skip_locked=True)
+            queue.select_for_update(skip_locked=True)
             .filter(status=EmailOutbox.Status.PENDING)
             .filter(Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now))
             .order_by("created_at")
@@ -75,7 +77,7 @@ class Command(BaseCommand):
         message_id = self.claim_one()
         if message_id is None:
             return False
-        message = EmailOutbox.objects.get(id=message_id)
+        message = EmailOutbox.objects.get(id=message_id, recipient=PUBLIC_MAILBOX)
         try:
             send_mail(
                 subject=message.subject,

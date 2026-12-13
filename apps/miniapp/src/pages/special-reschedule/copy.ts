@@ -1,4 +1,4 @@
-export const STAFF_EMAIL = "pkubaoutward@163.com";
+export const STAFF_EMAIL = "pkubaoutward@126.com";
 
 export async function copyStaffEmail(
   copy: (options: { data: string }) => Promise<unknown>,

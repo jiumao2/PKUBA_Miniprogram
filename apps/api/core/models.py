@@ -2077,7 +2077,7 @@ class EmailOutbox(UUIDModel):
         ordering = ["created_at"]
         constraints = [
             models.CheckConstraint(
-                condition=Q(recipient="pkubaoutward@163.com"),
+                condition=Q(recipient__in=("pkubaoutward@163.com", "pkubaoutward@126.com")),
                 name="email_outbox_public_mailbox_only",
             ),
             models.CheckConstraint(
