@@ -224,9 +224,22 @@ PREPARED → RUNTIME_SWITCHED → STATE_COMMITTING → NEW_COMMITTED
 
 ## 日常与发布恢复点
 
-`pkuba-backup@daily` 每日 UTC 03:15 生成数据库/媒体/归档一致恢复点，保留最近 5 份；
-`pkuba-backup@weekly` 每周日 UTC 04:15 生成并保留最近 4 份。两者都在 maintenance 和
-writer fence 内完成，payload、清单和目录 durable 后最后写 `SUCCESS`。
+北京时间每周二、四 04:15 执行 `pkuba-backup@daily`，保留最近 2 份。
+每周日 04:15 执行 `pkuba-backup@weekly`，保留最近 1 份。两类任务各自启用
+`Persistent=true`。计划最长间隔为 72 小时，须监控实际最近成功时间。
+
+定时任务在维护和写入围栏内保存数据库和原始媒体，排除下载暂存卷。清单和内容
+完成校验并落盘后写入 `SUCCESS`。正常恢复应用后再以低优先级校验和轮换同类恢复点。
+缺少成功标记的目录不计数，校验异常时停止轮换，不重新中断服务。
+具体格式与下载状态见[定时备份与恢复](BACKUP_AND_ARCHIVE.md#定时备份与恢复)。
+
+新装由 `bootstrap-server.sh` 写入定时器。已有主机不会随应用发布自动改写定时器。
+经维护授权，在部署锁内确认没有进行中的事务或备份，核对当前与目标版本的工具差异。
+仅当工具集的实际变化限于定时备份脚本时，才可单独用 `sync-release-tools.sh activate-source`
+启用已验收并合入 main 的精确版本。保留旧工具版本和定时器配置，逐项核对安装结果。
+按新配置更新两个 timer 的 `OnCalendar`，执行 `systemctl daemon-reload` 并仅重启这两个
+timer。核对上次和下次触发时间，避免补跑。后续部署切换工具集时须复核定时备份策略，
+尤其是重跑旧标签时。不得重跑整机引导或为释放空间提前手工删备份。
 
 发布流程另保留最近 3 个完整配对恢复点，以及每份 FROM/TO 身份所需的 release worktree。
 日常/周备份不会挤占这 3 份发布回滚点；失败或缺少 `SUCCESS` 的目录不计可恢复点。

@@ -215,6 +215,11 @@ assert not res.getheader("Set-Cookie")
 res, body = get(url, **headers, **{"If-Range": '"different"'})
 assert res.status == 200 and body == payload
 assert get(url, Cookie=session, Range="bytes=100-")[0].status == 416
+ArchiveJob.objects.create(
+    kind=ArchiveJob.Kind.SYSTEM_RAW, status=ArchiveJob.Status.DISCARDED, requested_by=user,
+)
 PY
+
+bash "$script_dir/test-scheduled-backup.sh" "$db"
 
 echo "Slot Caddy to real Django forwarded-proto, web-login and archive regressions passed."
