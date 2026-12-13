@@ -335,10 +335,10 @@ ExecStart=/usr/local/libexec/pkuba/toolsets/current/sbin/pkuba-backup-current %i
 EOF
 cat >/etc/systemd/system/pkuba-backup-daily.timer <<'EOF'
 [Unit]
-Description=Daily PKUBA consistent backup
+Description=Tuesday and Thursday PKUBA consistent backup
 
 [Timer]
-OnCalendar=*-*-* 03:15:00 UTC
+OnCalendar=Tue,Thu *-*-* 04:15:00 Asia/Shanghai
 Persistent=true
 Unit=pkuba-backup@daily.service
 
@@ -350,7 +350,7 @@ cat >/etc/systemd/system/pkuba-backup-weekly.timer <<'EOF'
 Description=Weekly PKUBA consistent backup
 
 [Timer]
-OnCalendar=Sun *-*-* 04:15:00 UTC
+OnCalendar=Sun *-*-* 04:15:00 Asia/Shanghai
 Persistent=true
 Unit=pkuba-backup@weekly.service
 
@@ -395,7 +395,7 @@ Only ports 22, 80 and 443 are allowed. The deployment account is restricted to
 its forced command, but password authentication is intentionally unchanged.
 From the trusted management machine, run verify-deploy-ssh.sh with the Actions
 private key, then run the exact root-only finalizer command that it prints while
-keeping this root recovery session open. Daily/weekly backups keep 5/4 consistent
-restore points. Keep PKUBA_PRODUCTION_AUTOMATION_ARMED=0 until SSH finalization,
+keeping this root recovery session open. Backups at 04:15 Asia/Shanghai keep two
+Tuesday/Thursday points and one Sunday point. Keep PKUBA_PRODUCTION_AUTOMATION_ARMED=0 until SSH finalization,
 separate deployment authorization and the blue/green rehearsal are complete.
 EOF

@@ -253,9 +253,13 @@ grep -Fq 'The prior sshd configuration was restored' \
 [[ $(grep -c 'restart: "no"' "$repo_root/infra/compose.prod.slot.yml") -ge 5 ]]
 grep -Fq 'MANIFEST.env' \
   "$repo_root/scripts/prod/backup-current-server.sh"
-grep -Fq 'keep_count=5' \
+grep -Fq 'OnCalendar=Tue,Thu *-*-* 04:15:00 Asia/Shanghai' \
+  "$repo_root/scripts/prod/bootstrap-server.sh"
+grep -Fq 'OnCalendar=Sun *-*-* 04:15:00 Asia/Shanghai' \
+  "$repo_root/scripts/prod/bootstrap-server.sh"
+grep -Fq 'keep_count=2' \
   "$repo_root/scripts/prod/backup-current-server.sh"
-grep -Fq '[[ $backup_kind == weekly ]] && keep_count=4' \
+grep -Fq '[[ $backup_kind == weekly ]] && keep_count=1' \
   "$repo_root/scripts/prod/backup-current-server.sh"
 grep -Fq 'PKUBA_START_UNDER_MAINTENANCE=1' \
   "$repo_root/scripts/prod/backup-current-server.sh"
