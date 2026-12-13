@@ -11,6 +11,7 @@ import type {
 } from "@pkuba/api-client";
 
 import { confirmAdminNavigation, useAdminDirtySource } from "./dirtyGuard";
+import { GameVenueField } from "./GameVenueField";
 import { formatAdminSeasonLabel } from "./seasonLabel";
 import "./correction-center.css";
 
@@ -157,10 +158,10 @@ export function CorrectionCenterPage({
     setBusy(true);
     try {
       const fresh = await client.getAdminScheduleGame(gameId);
-      const draft = seed?.id === gameId
-        ? { ...fresh, ...seed, id: fresh.id, version: fresh.version }
-        : fresh;
       if (expectedGeneration !== undefined && expectedGeneration !== loadGeneration.current) return;
+      const stale = seed && seed.version !== fresh.version;
+      if (stale) setMessage("比赛已更新，已加载最新赛程。原修改未带入，请重新核对。");
+      const draft = seed && !stale ? { ...fresh, ...editableSnapshot(seed) } : fresh;
       setDrafts((current) => ({ ...current, [gameId]: draft }));
       setBaselines((current) => ({ ...current, [gameId]: fresh }));
       setSelectedId(gameId);
@@ -193,10 +194,10 @@ export function CorrectionCenterPage({
       if (generation !== loadGeneration.current) return;
       setOptions(nextOptions);
       setHistory(nextHistory);
-      const target = initialDraft?.id === initialGameId
-        ? initialDraft
-        : games.find((game) => game.id === initialGameId) ?? null;
-      if (target) void loadGame(target.id, target, generation);
+      if (initialGameId && games.some((game) => game.id === initialGameId)) {
+        const seed = initialDraft?.id === initialGameId ? initialDraft : null;
+        void loadGame(initialGameId, seed, generation);
+      }
     }).catch((caught: unknown) => {
       if (generation === loadGeneration.current) {
         setMessage(caught instanceof Error ? caught.message : "无法读取纠错中心数据。");
@@ -437,8 +438,8 @@ export function CorrectionCenterPage({
                 <label>比赛日期<input type="date" value={selected.date} onChange={(event) => mutateSelected({ date: event.target.value })} /></label>
                 <label>容量时段<select value={selected.period_id} onChange={(event) => { const period = options.periods.find((item) => item.id === event.target.value); mutateSelected({ period_id: event.target.value, period_code: period?.code ?? selected.period_code, period_name: period?.name ?? selected.period_name }); }}>{options.periods.filter((period) => period.usage !== "DISABLED" || period.id === selected.period_id).map((period) => <option key={period.id} value={period.id}>{period.code.toUpperCase()} · {period.name}</option>)}</select></label>
                 <label>实际开赛时间<input type="time" value={selected.start_time.slice(0, 5)} onChange={(event) => mutateSelected({ start_time: event.target.value })} /></label>
-                <label>标准场地<select value={selected.standard_venue_id ?? ""} onChange={(event) => { const venue = options.venues.find((item) => item.id === event.target.value); mutateSelected({ standard_venue_id: venue?.id ?? null, venue_name: venue?.name ?? selected.venue_name }); }}><option value="">其他场地</option>{options.venues.map((venue) => <option key={venue.id} value={venue.id}>{venue.name}</option>)}</select></label>
-                <label>实际场地<input disabled={selected.standard_venue_id !== null} value={selected.venue_name} onChange={(event) => mutateSelected({ venue_name: event.target.value })} /></label>
+                <GameVenueField key={selected.id} game={selected} baseline={baselines[selected.id]}
+                  venues={options.venues} onChange={mutateSelected} />
                 <label>比赛状态<select value={selected.status} onChange={(event) => { const status = event.target.value; mutateSelected({ status, ...(status === "SCHEDULED" || status === "VOID" ? { home_score: null, away_score: null } : {}) }); }}>{resultStatuses.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
                 <label>主队<select value={selected.home_team_id ?? ""} onChange={(event) => mutateSelected({ home_team_id: event.target.value || null })}><option value="">待定</option>{teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}</select></label>
                 <label>客队<select value={selected.away_team_id ?? ""} onChange={(event) => mutateSelected({ away_team_id: event.target.value || null })}><option value="">待定</option>{teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}</select></label>

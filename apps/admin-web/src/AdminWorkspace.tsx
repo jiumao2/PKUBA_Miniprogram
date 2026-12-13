@@ -292,15 +292,15 @@ export function AdminWorkspace() {
     window.history.replaceState(null, "", query ? `/?${query}` : "/");
   };
 
-  const openCorrection = async (game: MobileAdminGame) => {
-    if (!(await confirmAdminNavigation())) return;
-    setCorrectionInitialGameId(game.id);
-    setCorrectionInitialDraft(game);
+  const openCorrection = async (gameId: string, draft: MobileAdminGame | null = null) => {
+    if (!draft && !(await confirmAdminNavigation())) return;
+    setCorrectionInitialGameId(gameId);
+    setCorrectionInitialDraft(draft);
     setPage("corrections");
     const params = new URLSearchParams({
       page: "corrections",
       season_id: selectedAdminSeasonId,
-      game_id: game.id,
+      game_id: gameId,
     });
     window.history.replaceState(null, "", `/?${params.toString()}`);
   };
@@ -450,7 +450,7 @@ export function AdminWorkspace() {
             seasons={adminSeasons}
             season={selectedAdminSeason}
             onSeasonChange={setSelectedAdminSeasonId}
-            onOpenCorrection={(game) => void openCorrection(game)}
+            onOpenCorrection={(game) => void openCorrection(game.id, game)}
           />
         )}
         {!loading && !error && selectedAdminSeason && page === "draw" && account.role === "SUPERADMIN" && (
@@ -462,10 +462,7 @@ export function AdminWorkspace() {
             onDataChanged={() => refreshWorkspaceData(selectedAdminSeason.id)}
             onOpenTeams={() => void openPage("teams")}
             onOpenConfiguration={() => void openPage("season")}
-            onOpenCorrection={(gameId) => {
-              const game = adminGames.find((item) => item.id === gameId);
-              if (game) void openCorrection(game);
-            }}
+            onOpenCorrection={(gameId) => void openCorrection(gameId)}
           />
         )}
         {!loading && !error && selectedAdminSeason && page === "corrections" && account.role === "SUPERADMIN" && (

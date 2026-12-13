@@ -1,0 +1,6 @@
+.game-venue-field { min-width: 0; font-size: 12px; }
+.game-venue-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+.game-venue-heading .text-action { padding: 0; font-size: 12px; line-height: inherit; }
+.schedule-form-grid .game-venue-field { display: grid; align-content: start; gap: 7px; font-weight: 650; }
+.game-venue-field select { min-width: 0; text-overflow: ellipsis; }
+.correction-form-grid .game-venue-field input { min-height: 38px; }

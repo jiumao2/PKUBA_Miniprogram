@@ -25,6 +25,7 @@ from core.models import (
     Venue,
 )
 from core.services.game_results import append_game_result_revision
+from core.services.game_venues import resolve_venue_name, sync_venue_reservation
 from core.services.period_policy import lock_game_season
 from core.services.rescheduling import (
     RescheduleError,
@@ -473,15 +474,10 @@ def update_admin_game(
                 )
                 game.refresh_from_db()
 
-            venue = None
-            if payload.standard_venue_id:
-                venue = Venue.objects.get(
-                    id=payload.standard_venue_id,
-                    season=game.season,
-                    active=True,
-                    is_standard=True,
-                )
-            venue_name = venue.name if venue else payload.venue_name.strip()
+            venue_name = resolve_venue_name(
+                game, current_id=_standard_venue_id(game), venue_id=payload.standard_venue_id,
+                name=payload.venue_name, target_date=payload.date, period_id=period.id,
+            )
             if not venue_name:
                 return _error("VENUE_REQUIRED", "请填写比赛实际场地。")
             participant_changed = (
@@ -643,29 +639,7 @@ def update_admin_game(
                     actor=request.auth,
                     reason="MANUAL_CORRECTION",
                 )
-            allocations = list(
-                SlotReservation.objects.select_for_update().filter(
-                    converted_game=game,
-                    status=SlotReservation.Status.CONVERTED,
-                )
-            )
-            if venue and game.status != Game.Status.VOID:
-                allocation = allocations[0] if allocations else SlotReservation(
-                    season=game.season,
-                    converted_game=game,
-                )
-                allocation.date = game.date
-                allocation.period = game.period
-                allocation.venue = venue
-                allocation.venue_name = venue.name
-                allocation.status = SlotReservation.Status.CONVERTED
-                allocation.released_at = None
-                allocation.save()
-                allocations = allocations[1:]
-            for allocation in allocations:
-                allocation.status = SlotReservation.Status.RELEASED
-                allocation.released_at = timezone.now()
-                allocation.save(update_fields=["status", "released_at", "updated_at"])
+            sync_venue_reservation(game, payload.standard_venue_id)
             AdminAuditLog.objects.create(
                 actor=request.auth,
                 action="SUPERADMIN_GAME_UPDATED",

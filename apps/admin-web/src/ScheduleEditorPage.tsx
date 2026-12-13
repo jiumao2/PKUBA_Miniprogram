@@ -6,6 +6,7 @@ import type {
 } from "@pkuba/api-client";
 
 import { confirmAdminNavigation, useAdminDirtySource } from "./dirtyGuard";
+import { GameVenueField } from "./GameVenueField";
 import { formatAdminSeasonLabel } from "./seasonLabel";
 import "./operation-pages.css";
 
@@ -186,8 +187,8 @@ export function ScheduleEditorPage({
               <label>比赛日期<input type="date" value={selected.date} onChange={(event) => setSelected({ ...selected, date: event.target.value })} /></label>
               <label>容量时段<select value={selected.period_id} onChange={(event) => { const period = options.periods.find((item) => item.id === event.target.value); setSelected({ ...selected, period_id: event.target.value, period_code: period?.code ?? selected.period_code, period_name: period?.name ?? selected.period_name }); }}>{options.periods.filter((period) => period.usage !== "DISABLED" || period.id === selected.period_id).map((period) => <option key={period.id} value={period.id}>{period.code.toUpperCase()} · {period.name} · 默认 {period.start_time}</option>)}</select></label>
               <label>实际开赛时间<input type="time" value={selected.start_time.slice(0, 5)} onChange={(event) => setSelected({ ...selected, start_time: event.target.value })} /></label>
-              <label>标准场地<select value={selected.standard_venue_id ?? ""} onChange={(event) => { const venue = options.venues.find((item) => item.id === event.target.value); setSelected({ ...selected, standard_venue_id: venue?.id ?? null, venue_name: venue?.name ?? selected.venue_name }); }}><option value="">其他场地 · 手动填写</option>{options.venues.map((venue) => <option key={venue.id} value={venue.id}>{venue.name}</option>)}</select></label>
-              <label>实际场地<input disabled={selected.standard_venue_id !== null} value={selected.venue_name} onChange={(event) => setSelected({ ...selected, venue_name: event.target.value })} /></label>
+              <GameVenueField key={selected.id} game={selected} baseline={selectedBaseline ?? undefined}
+                venues={options.venues} onChange={(venue) => setSelected({ ...selected, ...venue })} />
               <label>比赛状态<select value={selected.status} onChange={(event) => setSelected({ ...selected, status: event.target.value })}>{statuses.map((status) => <option key={status.value} value={status.value}>{status.label}</option>)}</select></label>
               {selected.participants_managed_by_draw ? (
                 <div className="draw-managed-participants">

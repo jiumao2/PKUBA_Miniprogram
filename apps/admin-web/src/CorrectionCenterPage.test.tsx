@@ -140,7 +140,7 @@ describe("CorrectionCenterPage", () => {
         season={season}
         games={[game]}
         initialGameId={game.id}
-        initialDraft={{ ...game, date: "2026-05-11", version: 2 }}
+        initialDraft={{ ...game, date: "2026-05-11" }}
         onSeasonChange={vi.fn()}
         onUpdated={onUpdated}
         onOpenScoresheet={vi.fn()}
@@ -279,5 +279,36 @@ describe("CorrectionCenterPage", () => {
     expect(screen.getByLabelText("比赛日期")).toHaveValue("2026-05-11");
     expect(screen.getByLabelText("纠错理由（选填）")).toHaveValue("本次");
     expect(screen.getByText("生成影响预览")).toBeEnabled();
+  });
+
+  it.each([true, false])("never puts an old venue on a newer server version (draft=%s)", async (edited) => {
+    const old = { ...game, version: 2, venue_name: "旧场地", standard_venue_id: null };
+    const client = clientWith();
+    render(<CorrectionCenterPage
+      client={client} seasons={[season]} season={season} games={[old]}
+      initialGameId={old.id} initialDraft={edited ? { ...old, date: "2026-05-11" } : null}
+      onSeasonChange={vi.fn()} onUpdated={vi.fn()} onOpenScoresheet={vi.fn()}
+    />);
+    expect(await screen.findByLabelText("比赛日期")).toHaveValue(game.date);
+    expect(screen.getByRole("combobox", { name: "比赛场地" })).toHaveValue("venue-1");
+    expect(screen.getByText("生成影响预览")).toBeDisabled();
+    if (edited) expect(screen.getByText(/比赛已更新/)).toBeVisible();
+    expect(client.previewCompetitionCorrection).not.toHaveBeenCalled();
+  });
+
+  it("shows a name-only match without creating a venue link on a score edit", async () => {
+    const imported = { ...game, standard_venue_id: null };
+    const client = clientWith({ getAdminScheduleGame: vi.fn().mockResolvedValue(imported) });
+    render(<CorrectionCenterPage
+      client={client} seasons={[season]} season={season} games={[imported]}
+      initialGameId={game.id} onSeasonChange={vi.fn()} onUpdated={vi.fn()} onOpenScoresheet={vi.fn()}
+    />);
+    expect(await screen.findByRole("combobox", { name: "比赛场地" })).toHaveValue("venue-1");
+    expect(screen.getByText("生成影响预览")).toBeDisabled();
+    await userEvent.type(screen.getByLabelText("主队比分"), "32");
+    await userEvent.click(screen.getByText("生成影响预览"));
+    expect(client.previewCompetitionCorrection).toHaveBeenCalledWith(expect.objectContaining({
+      changes: [expect.objectContaining({ standard_venue_id: null, venue_name: game.venue_name })],
+    }));
   });
 });
