@@ -10,7 +10,7 @@ from core.tests.test_scoresheets import create_scoresheet
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
-    pytest.mark.usefixtures("restore_migration_leaf_nodes"),
+    pytest.mark.usefixtures("restore_migration_leaf_nodes", "legacy_outbox_recipient"),
 ]
 
 

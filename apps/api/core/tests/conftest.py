@@ -14,3 +14,9 @@ def restore_migration_leaf_nodes(transactional_db):
     finally:
         MigrationExecutor(connection).migrate(leaf_nodes)
         connection.close()
+
+
+@pytest.fixture
+def legacy_outbox_recipient(monkeypatch):
+    """Seed pre-0053 scenarios with the recipient allowed by their original schema."""
+    monkeypatch.setattr("core.services.email_outbox.PUBLIC_MAILBOX", "pkubaoutward@163.com")

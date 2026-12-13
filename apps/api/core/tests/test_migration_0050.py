@@ -69,6 +69,7 @@ def replay_activation_for_current_app():
     MigrationExecutor(connection).migrate(leaves)
 
 
+@pytest.mark.usefixtures("legacy_outbox_recipient")
 def test_activation_preserves_active_request_reservation_and_game():
     from core.models import Game, Period, RescheduleRequest, SlotReservation
     from core.services.period_policy import progress_block_reason
