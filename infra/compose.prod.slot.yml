@@ -42,6 +42,7 @@ services:
       PKUBA_GIT_COMMIT: ${PKUBA_GIT_COMMIT:?PKUBA_GIT_COMMIT is required}
     volumes:
       - ./infra/Caddyfile.slot:/etc/caddy/Caddyfile:ro
+      - archive-staging:/srv/private-archives:ro
     expose: ["8080"]
     ports:
       - "127.0.0.1:${PKUBA_SLOT_WEB_PORT:?PKUBA_SLOT_WEB_PORT is required}:8080"

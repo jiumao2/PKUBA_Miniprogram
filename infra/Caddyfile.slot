@@ -7,6 +7,32 @@
 		respond `{"status":"ok","release_tag":"{$PKUBA_RELEASE_TAG}","git_commit":"{$PKUBA_GIT_COMMIT}"}` 200
 	}
 
+	@archiveDownload {
+		method GET
+		path_regexp ^/api/v1/admin/archive-jobs/[0-9a-fA-F-]{36}/download$
+	}
+	handle @archiveDownload {
+		reverse_proxy {$PKUBA_SLOT_API_UPSTREAM} {
+			header_up X-Forwarded-Proto https
+			header_up X-PKUBA-Archive-Delivery caddy
+			@approved {
+				status 200
+				header X-PKUBA-Archive-Path /jobs/*
+			}
+			handle_response @approved {
+				route {
+					copy_response_headers {
+						include Content-Type Content-Disposition Cache-Control X-Content-Type-Options Etag Set-Cookie
+					}
+					rewrite * {rp.header.X-Pkuba-Archive-Path}
+					file_server {
+						root /srv/private-archives
+					}
+				}
+			}
+		}
+	}
+
 	handle /api/* {
 		reverse_proxy {$PKUBA_SLOT_API_UPSTREAM} {
 			header_up X-Forwarded-Proto https

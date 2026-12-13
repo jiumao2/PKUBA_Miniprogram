@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 from django.test import Client, override_settings
@@ -448,14 +449,17 @@ def test_archive_admin_api_permissions_reauth_and_range_download(tmp_path, monke
     setup = reschedule_setup()
     archives = tmp_path / "archives"
     archives.mkdir()
-    artifact = archives / "download.zip"
+    job_id = uuid4()
+    artifact = archives / "jobs" / str(job_id) / "download.zip"
+    artifact.parent.mkdir(parents=True)
     artifact.write_bytes(b"0123456789")
     job = ArchiveJob.objects.create(
+        id=job_id,
         kind=ArchiveJob.Kind.SYSTEM_RAW,
         status=ArchiveJob.Status.READY,
         requested_by=setup["superadmin"],
         filename="download.zip",
-        artifact_key="download.zip",
+        artifact_key=f"jobs/{job_id}/download.zip",
         byte_size=10,
         file_sha256=archive_exports._sha256_path(artifact),
         expires_at=timezone.now() + timedelta(hours=1),

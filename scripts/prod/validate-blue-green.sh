@@ -71,7 +71,7 @@ docker run --rm \
   caddy@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d \
   caddy validate --config /etc/caddy/Caddyfile
 
-[[ $(grep -Fc 'header_up X-Forwarded-Proto https' "$repo_root/infra/Caddyfile.slot") -eq 2 ]]
+[[ $(grep -Fc 'header_up X-Forwarded-Proto https' "$repo_root/infra/Caddyfile.slot") -eq 3 ]]
 bash "$repo_root/scripts/prod/test-slot-forwarded-proto.sh"
 bash "$repo_root/scripts/prod/test-gateway-config.sh"
 bash "$repo_root/scripts/prod/test-gateway-probe.sh"
