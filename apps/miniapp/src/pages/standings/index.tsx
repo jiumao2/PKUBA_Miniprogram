@@ -34,8 +34,18 @@ export default function StandingsPage() {
     const seasonId = viewingSeason()?.id;
     if (data && data.season_id !== seasonId) setData(null);
     api.getStandings(seasonId)
-      .then((result) => {
-        if (id !== requestId.current || seasonId !== viewingSeason()?.id) return;
+      .then(async (result) => {
+        if (id !== requestId.current) return;
+        // Home may finish resolving the default season while this tab is loading.
+        const selected = viewingSeason()?.id;
+        if (selected && selected !== seasonId && selected !== result.season_id) {
+          result = await api.getStandings(selected);
+          if (id !== requestId.current) return;
+        }
+        const expected = viewingSeason()?.id ?? seasonId;
+        if (expected && result.season_id !== expected) {
+          throw new Error("赛季已变化，请重新进入排名页。");
+        }
         setData(result);
         const firstDivision = result.divisions[0];
         setDivisionId((current) =>
@@ -54,7 +64,8 @@ export default function StandingsPage() {
         setMessage(result.divisions.length ? "" : "当前赛季尚无分组排名。");
       })
       .catch((reason: unknown) => {
-        if (id !== requestId.current || seasonId !== viewingSeason()?.id) return;
+        if (id !== requestId.current) return;
+        if (seasonId !== viewingSeason()?.id) setData(null);
         setMessage(reason instanceof Error ? reason.message : "排名读取失败");
       });
   });

@@ -228,9 +228,9 @@ export default function HomePage() {
         onClose={closePicker}
         onSelect={(choice) => {
           closePicker();
-          if (choice.id !== season.id || notice || loading) {
-            // A tab switch may happen before the dashboard request resolves.
-            rememberSeason(choice, choice.id);
+          // Explicitly selecting even the default archive pins it for this launch.
+          rememberSeason(choice, choice.id);
+          if (choice.id !== season.id || choice.status !== season.status || notice || loading) {
             setSeason(choice);
             loadHome(choice.id);
           }

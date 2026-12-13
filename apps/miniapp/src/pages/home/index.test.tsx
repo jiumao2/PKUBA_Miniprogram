@@ -228,6 +228,20 @@ describe("HomePage public-season states", () => {
     expect(viewingSeason()?.id).toBe(season.id);
   });
 
+  it("pins a manually selected archive even when it was the offseason default", async () => {
+    const old = { ...season, id: "previous", status: "ARCHIVED", name: "上届比赛" };
+    state.getHomeDashboard.mockResolvedValue({ ...dashboard, season: old });
+    state.getPublicSeasons.mockResolvedValue([season, old]);
+    const { container } = render(<HomePage />);
+    fireEvent.click(await screen.findByLabelText(/切换赛季/));
+    await screen.findByText("当前赛季");
+    expect(requestedSeasonId()).toBeUndefined();
+    fireEvent.click(container.querySelector(".season-choice.selected")!);
+    expect(requestedSeasonId()).toBe(old.id);
+    await act(async () => state.show());
+    expect(state.getHomeDashboard).toHaveBeenLastCalledWith(old.id);
+  });
+
   it("retries the picker and ignores a late response after selecting a different season", async () => {
     let finish!: (value: unknown) => void;
     const past = { ...season, id: "past", status: "ARCHIVED", name: "上届比赛" };

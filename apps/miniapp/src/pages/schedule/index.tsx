@@ -1,4 +1,4 @@
-import { Text, View } from "@tarojs/components";
+import { Button, Text, View } from "@tarojs/components";
 import { useDidShow } from "@tarojs/taro";
 import { useRef, useState } from "react";
 import type { Brackets } from "@pkuba/api-client";
@@ -12,13 +12,15 @@ import {
   type ScheduleFocusIntent,
 } from "../../navigation";
 import { gameDetailRoute } from "../../routes";
-import { viewingSeason } from "../../publicSeason";
+import { rememberSeason, viewingSeason } from "../../publicSeason";
 import { usePublicPageShare } from "../../sharing";
 import { syncTabBar } from "../../tabbar";
 import "./index.css";
 
 export default function SchedulePage() {
   const [seasonId, setSeasonId] = useState(viewingSeason()?.id);
+  const [seasonError, setSeasonError] = useState("");
+  const seasonLoadId = useRef(0);
   const [brackets, setBrackets] = useState<Brackets | null>(null);
   const [view, setView] = useState<"schedule" | "bracket">("schedule");
   const [scheduleRefreshKey, setScheduleRefreshKey] = useState(0);
@@ -54,11 +56,29 @@ export default function SchedulePage() {
     }
   };
 
-  useDidShow(() => {
-    syncTabBar(1);
-    const next = viewingSeason()?.id;
+  const showSeason = async (focusIntent: ScheduleFocusIntent | null) => {
+    const request = ++seasonLoadId.current;
+    setSeasonError("");
+    let next = viewingSeason()?.id;
+    if (!next) {
+      // A cold entry can precede Home. Resolve once before loading any date cursor.
+      setSeasonId(undefined);
+      try {
+        const fallback = await api.getCurrentSeason({});
+        if (request !== seasonLoadId.current) return;
+        if (!viewingSeason()) rememberSeason(fallback);
+        next = viewingSeason()?.id ?? fallback.id;
+      } catch (reason: unknown) {
+        if (request !== seasonLoadId.current) return;
+        next = viewingSeason()?.id;
+        if (!next) {
+          setSeasonError(reason instanceof Error ? reason.message : "赛季读取失败");
+          return;
+        }
+      }
+    }
+    setSeasonId(next);
     if (next !== seasonId) {
-      setSeasonId(next);
       setScheduleFocus(null);
       setBrackets(null);
       setBracketMessage("");
@@ -66,13 +86,17 @@ export default function SchedulePage() {
       bracketLoadIdRef.current += 1;
       bracketBusyRef.current = false;
     }
-    const focusIntent = consumeScheduleFocusIntent();
     if (focusIntent) {
       setView("schedule");
       setScheduleFocus(focusIntent);
       setScheduleRefreshKey((value) => value + 1);
     } else if (view === "schedule") setScheduleRefreshKey((value) => value + 1);
     else void loadBrackets(next);
+  };
+
+  useDidShow(() => {
+    syncTabBar(1);
+    void showSeason(consumeScheduleFocusIntent());
   });
 
   const selectView = (next: "schedule" | "bracket") => {
@@ -81,6 +105,17 @@ export default function SchedulePage() {
     if (next === "bracket") void loadBrackets();
     else setScheduleRefreshKey((value) => value + 1);
   };
+
+  if (!seasonId) {
+    return <View className="page schedule-page">
+      <View className="schedule-window-state">
+        {seasonError ? <>
+          <Text>{seasonError}</Text>
+          <Button onClick={() => void showSeason(null)}>重新加载</Button>
+        </> : <Text>正在读取赛季…</Text>}
+      </View>
+    </View>;
+  }
 
   return (
     <View className="page schedule-page">
@@ -102,7 +137,7 @@ export default function SchedulePage() {
       </View>
       {view === "schedule" && scheduleRefreshKey > 0 && (
         <ScheduleDayScroller
-          key={seasonId ?? "default"}
+          key={seasonId}
           seasonId={seasonId}
           focusIntent={scheduleFocus}
           refreshKey={scheduleRefreshKey}
