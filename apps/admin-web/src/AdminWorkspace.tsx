@@ -162,7 +162,7 @@ export function AdminWorkspace() {
     setAdminGames(nextGames);
   }, []);
 
-  const refreshPublicData = useCallback(async () => {
+  const refreshPublicData = useCallback(async (reportToCaller = false) => {
     const generation = ++publicLoadGeneration.current;
     try {
       const nextSeason = await client.getCurrentSeason();
@@ -181,14 +181,15 @@ export function AdminWorkspace() {
         setGames([]);
         setCapacityLedger([]);
       } else {
+        if (reportToCaller) throw reason;
         setError(reason instanceof Error ? reason.message : "无法刷新赛事数据");
       }
     }
   }, []);
 
-  const refreshWorkspaceData = useCallback(async (preferredSeasonId?: string) => {
+  const refreshWorkspaceData = useCallback(async (preferredSeasonId?: string, reportToCaller = false) => {
     await Promise.all([
-      refreshPublicData(),
+      refreshPublicData(reportToCaller),
       loadAdminData(preferredSeasonId ?? selectedAdminSeasonId),
     ]);
   }, [loadAdminData, refreshPublicData, selectedAdminSeasonId]);
@@ -476,7 +477,7 @@ export function AdminWorkspace() {
             initialGameId={correctionInitialGameId}
             initialDraft={correctionInitialDraft}
             onSeasonChange={setSelectedAdminSeasonId}
-            onUpdated={refreshWorkspaceData}
+            onUpdated={() => refreshWorkspaceData(selectedAdminSeason.id, true)}
             onOpenScoresheet={openScoresheetFromCorrection}
           />
         )}

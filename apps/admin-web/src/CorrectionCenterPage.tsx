@@ -108,6 +108,7 @@ export function CorrectionCenterPage({
   const [history, setHistory] = useState<CompetitionCorrection[]>([]);
   const [acknowledged, setAcknowledged] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const [message, setMessage] = useState("");
   const loadGeneration = useRef(0);
 
@@ -122,7 +123,7 @@ export function CorrectionCenterPage({
   useAdminDirtySource(`correction-center:${season.id}`, dirty && !correction);
 
   const selected = drafts[selectedId] ?? null;
-  const locked = Boolean(correction);
+  const locked = correction?.status === "READY" || correction?.status === "AWAITING_SCORESHEET";
   const scoresheetGameId = correction ? republishGameId(correction) : null;
   const activeFlowStep = correction?.status === "APPLIED"
     ? 4
@@ -146,6 +147,8 @@ export function CorrectionCenterPage({
     seed?: MobileAdminGame | null,
     expectedGeneration?: number,
   ) => {
+    if (busy || refreshFailed) return;
+    if (correction?.status === "APPLIED") setCorrection(null);
     setMessage("");
     if (drafts[gameId]) {
       setSelectedId(gameId);
@@ -171,6 +174,7 @@ export function CorrectionCenterPage({
   useEffect(() => {
     const generation = ++loadGeneration.current;
     setOptions(null);
+    setRefreshFailed(false);
     setDrafts({});
     setBaselines({});
     setSelectedId("");
@@ -282,6 +286,21 @@ export function CorrectionCenterPage({
     }
   };
 
+  const refreshAfterApply = async () => {
+    setBusy(true);
+    setMessage("纠错已应用，正在刷新比赛列表…");
+    try {
+      await onUpdated();
+      setRefreshFailed(false);
+      setMessage("纠错已应用，可继续选择比赛。");
+    } catch {
+      setRefreshFailed(true);
+      setMessage("纠错已应用，比赛列表刷新失败。请重新加载，无需再次应用。");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const apply = async () => {
     if (!correction || correction.status !== "READY") return;
     if (!window.confirm("确认现在原子应用这笔纠错？公开赛程、赛果与审计将同时切换。")) return;
@@ -295,10 +314,17 @@ export function CorrectionCenterPage({
       );
       setCorrection(applied);
       setHistory((current) => [applied, ...current.filter((item) => item.id !== applied.id)]);
-      setMessage("纠错已原子应用，公开数据和正式赛果版本已同步。");
       setDrafts({});
       setBaselines({});
-      await onUpdated();
+      setSelectedId("");
+      setCancelRequests({});
+      setOverrideRules({});
+      setReason("");
+      setPreview(null);
+      setPreviewStale(false);
+      setResolutions({});
+      setAcknowledged(false);
+      await refreshAfterApply();
     } catch (caught) {
       setMessage(caught instanceof Error ? caught.message : "应用纠错失败。");
     } finally {
@@ -341,7 +367,7 @@ export function CorrectionCenterPage({
         </div>
         <label>
           操作赛季
-          <select value={season.id} onChange={(event) => {
+          <select disabled={busy} value={season.id} onChange={(event) => {
             const nextId = event.target.value;
             void confirmAdminNavigation().then((confirmed) => {
               if (confirmed) onSeasonChange(nextId);
@@ -369,12 +395,22 @@ export function CorrectionCenterPage({
         })}
       </div>
 
+      {message && (
+        <div className="operation-message" role={refreshFailed ? "alert" : "status"}>
+          {message}
+          {refreshFailed && (
+            <button className="secondary-action" type="button" disabled={busy} onClick={() => void refreshAfterApply()}>
+              重新加载
+            </button>
+          )}
+        </div>
+      )}
       <div className="correction-layout">
         <aside className="correction-browser">
           <label className="correction-search">查找比赛<input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="代码、组别或球队" /></label>
           <div className="correction-game-list">
             {shownGames.map((game) => (
-              <button key={game.id} type="button" disabled={locked && !drafts[game.id]} className={selectedId === game.id ? "active" : ""} onClick={() => void loadGame(game.id)}>
+              <button key={game.id} type="button" disabled={busy || refreshFailed || (locked && !drafts[game.id])} className={selectedId === game.id ? "active" : ""} onClick={() => void loadGame(game.id)}>
                 <strong>{game.division_name} · {game.code}</strong>
                 <span>{game.home_name} — {game.away_name}</span>
                 <small>{game.date} · {game.start_time} · {game.status}</small>
@@ -387,7 +423,7 @@ export function CorrectionCenterPage({
           {!selected || !options ? (
             <div className="operation-empty"><h2>选择一场比赛</h2><p>可将多场比赛放入同一纠错批次，以支持原子交换和下游同步。</p></div>
           ) : (
-            <fieldset className="correction-editor-fields" disabled={locked}>
+            <fieldset className="correction-editor-fields" disabled={locked || busy}>
               <div className="correction-editor-heading">
                 <div><p>{selected.division_name} · {selected.stage}</p><h3>{selected.home_name} — {selected.away_name}</h3></div>
                 <button type="button" className="text-action destructive" onClick={() => removeDraft(selected.id)}>移出批次</button>
@@ -423,7 +459,7 @@ export function CorrectionCenterPage({
               <div>{Object.values(drafts).map((game) => <button key={game.id} className={isChanged(game, baselines[game.id]) ? "dirty" : ""} type="button" onClick={() => setSelectedId(game.id)}>{game.code}</button>)}</div>
             </section>
           )}
-          <label className="correction-reason">纠错理由（选填）<textarea disabled={locked} maxLength={500} value={reason} onChange={(event) => { setReason(event.target.value); setPreviewStale(Boolean(preview)); setAcknowledged(false); }} placeholder="例如：赛果录入错误、参赛方更正或归档资料恢复说明" /></label>
+          <label className="correction-reason">纠错理由（选填）<textarea disabled={locked || busy || refreshFailed || correction?.status === "APPLIED"} maxLength={500} value={reason} onChange={(event) => { setReason(event.target.value); setPreviewStale(Boolean(preview)); setAcknowledged(false); }} placeholder="例如：赛果录入错误、参赛方更正或归档资料恢复说明" /></label>
           <button className="primary-action" type="button" disabled={busy || !changedDrafts.length || locked} onClick={() => void previewChanges()}>{busy ? "正在核对…" : previewStale ? "重新生成影响预览" : "生成影响预览"}</button>
         </main>
 
@@ -460,7 +496,6 @@ export function CorrectionCenterPage({
         </aside>
       </div>
 
-      {message && <p className="operation-message" role="status">{message}</p>}
       <section className="correction-history">
         <div><p className="eyebrow">审计入口</p><h3>最近纠错单</h3></div>
         <div>{history.slice(0, 8).map((item) => <article key={item.id}><strong>{item.status}</strong><span>{item.created_by} · {new Date(item.created_at).toLocaleString("zh-CN")}</span><small>{item.reason || "未填写理由"}</small></article>)}</div>
