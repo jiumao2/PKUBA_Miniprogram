@@ -28,8 +28,12 @@ vi.mock('../../api', () => ({ api: state.api }));
 vi.mock('../../navigation', () => ({ navigateToOnce: vi.fn() }));
 vi.mock('../../tabbar', () => ({ syncTabBar: vi.fn() }));
 import DataPage from './index';
+import { rememberSeason } from '../../publicSeason';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  rememberSeason(undefined);
+});
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -50,6 +54,30 @@ beforeEach(() => {
 });
 
 describe('DEF042 fixed-source DataPage request-context probes (React + mocked API, not WeChat)', () => {
+  it('clears old rows on a season switch and scopes every leaderboard to the new season', async () => {
+    const history = deferred<ReturnType<typeof season>>();
+    state.api.getCurrentSeason.mockResolvedValueOnce(season(division('a', '甲组')))
+      .mockReturnValueOnce(history.promise);
+    state.api.getTeamLeaderboard.mockResolvedValueOnce(leaderboard('a', '甲季球队'))
+      .mockResolvedValueOnce(leaderboard('b', '乙季球队'));
+    render(<DataPage />);
+    await screen.findByText('甲季球队');
+    rememberSeason({ id: 'b', name: '北大杯', year: 2026, status: 'ARCHIVED' }, 'b');
+    act(() => state.shown!());
+    expect(screen.queryByText('甲季球队')).toBeNull();
+    expect(state.api.getCurrentSeason).toHaveBeenLastCalledWith({ seasonId: 'b' });
+    await act(async () => history.resolve(season(division('b', '乙组'))));
+    await screen.findByText('乙季球队');
+    const query = expect.stringContaining('division_id=b&season_id=b');
+    expect(state.api.getTeamLeaderboard).toHaveBeenLastCalledWith(query);
+    fireEvent.click(screen.getByRole('button', { name: '球员' }));
+    await screen.findByText('暂无球员数据');
+    expect(state.api.getPlayerLeaderboard).toHaveBeenLastCalledWith(query);
+    fireEvent.click(screen.getByRole('button', { name: '单场' }));
+    await screen.findByText('暂无单场数据');
+    expect(state.api.getPublishedGameSummaries).toHaveBeenLastCalledWith(query);
+  });
+
   it('keeps the offseason state while switching every data tab without a division request', async () => {
     state.api.getCurrentSeason.mockRejectedValue(
       new ApiError('当前处于休赛期，暂无公开赛季。', 404, 'NO_PUBLIC_SEASON'),

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   getCurrentSeason: vi.fn(),
+  getPublicSeasons: vi.fn(),
   getHomeDashboard: vi.fn(),
   switchTab: vi.fn(),
   switchToScheduleDate: vi.fn(),
@@ -27,6 +28,7 @@ vi.mock("@tarojs/taro", async () => {
 });
 
 vi.mock("@tarojs/components", () => ({
+  ScrollView: ({ children }: any) => <div>{children}</div>,
   Button: ({ children, onClick, ...props }: any) => (
     <button onClick={onClick} {...props}>{children}</button>
   ),
@@ -45,13 +47,14 @@ vi.mock("@tarojs/components", () => ({
       </button>
     </div>
   ),
-  Text: ({ children, ...props }: any) => <span {...props}>{children}</span>,
-  View: ({ children, ...props }: any) => <div {...props}>{children}</div>,
+  Text: ({ children, "aria-role": role, ...props }: any) => <span role={role} {...props}>{children}</span>,
+  View: ({ children, "aria-role": role, catchMove: _catchMove, ...props }: any) => <div role={role} {...props}>{children}</div>,
 }));
 
 vi.mock("../../api", () => ({
   api: {
     getCurrentSeason: state.getCurrentSeason,
+    getPublicSeasons: state.getPublicSeasons,
     getHomeDashboard: state.getHomeDashboard,
   },
 }));
@@ -68,6 +71,7 @@ vi.mock("../../tabbar", () => ({
 import { ApiError } from "@pkuba/api-client";
 
 import HomePage from "./index";
+import { rememberSeason, requestedSeasonId, viewingSeason } from "../../publicSeason";
 
 const season = {
   id: "season-published",
@@ -100,6 +104,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-04-01T04:00:00Z"));
   vi.clearAllMocks();
+  rememberSeason(undefined);
   state.getHomeDashboard.mockResolvedValue(dashboard);
 });
 afterEach(() => {
@@ -175,7 +180,7 @@ describe("HomePage public-season states", () => {
     expect(screen.getByText(season.name)).toBeVisible();
   });
 
-  it("shows only the archived title and honors until a new season is published", async () => {
+  it("keeps compatibility with legacy HONORS snapshots until a new season is published", async () => {
     state.getHomeDashboard.mockResolvedValueOnce({
       ...dashboard, mode: "HONORS", honors, season: { name: "上届赛事", year: 2025 },
     }).mockResolvedValueOnce({ ...dashboard, season, honors: [] });
@@ -187,6 +192,73 @@ describe("HomePage public-season states", () => {
     expect(screen.getByText(season.name)).toBeVisible();
     expect(screen.queryByText(/赛季名次|上届赛事/)).toBeNull();
     expect(screen.getByText("查看完整赛程")).toBeVisible();
+  });
+
+  it("browses an archived calendar without years of empty cells and keeps selection across shows", async () => {
+    const old = { ...season, id: "archive", name: "2023 新生杯", year: 2023, status: "ARCHIVED" };
+    const archived = {
+      ...dashboard, season: old, honors, calendar_end_date: "2023-11-11",
+      daily_game_counts: [{ date: "2023-11-11", game_count: 2 }],
+    };
+    state.getHomeDashboard.mockResolvedValueOnce({ ...dashboard, season }).mockResolvedValue(archived);
+    state.getPublicSeasons.mockResolvedValue([season, old]);
+    const { container } = render(<HomePage />);
+    const button = await screen.findByLabelText(/切换赛季/);
+    fireEvent.click(button);
+    expect(await screen.findByText("当前赛季")).toBeVisible();
+    expect(screen.queryByText("已归档")).toBeNull();
+    expect(state.setTabBarHidden).toHaveBeenLastCalledWith(true);
+    fireEvent.click(screen.getByText("取消"));
+    expect(state.getHomeDashboard).toHaveBeenCalledTimes(1);
+    expect(state.setTabBarHidden).toHaveBeenLastCalledWith(false);
+    fireEvent.click(button);
+    fireEvent.click(await screen.findByText("新生杯"));
+    expect(await screen.findByText("赛季名次")).toBeVisible();
+    expect(container.querySelectorAll(".game-density-day")).toHaveLength(7);
+    expect(screen.getByText("11/6—11/12 · 2 场")).toBeVisible();
+    expect(state.setTabBarHidden).toHaveBeenLastCalledWith(false);
+    expect(viewingSeason()?.id).toBe("archive");
+    await act(async () => state.show());
+    expect(state.getHomeDashboard).toHaveBeenLastCalledWith("archive");
+    fireEvent.click(screen.getByLabelText(/切换赛季/));
+    state.getHomeDashboard.mockResolvedValue({ ...dashboard, season });
+    fireEvent.click(await screen.findByText("当前赛季"));
+    await screen.findByText("查看完整赛程");
+    expect(requestedSeasonId()).toBeUndefined();
+    expect(viewingSeason()?.id).toBe(season.id);
+  });
+
+  it("pins a manually selected archive even when it was the offseason default", async () => {
+    const old = { ...season, id: "previous", status: "ARCHIVED", name: "上届比赛" };
+    state.getHomeDashboard.mockResolvedValue({ ...dashboard, season: old });
+    state.getPublicSeasons.mockResolvedValue([season, old]);
+    const { container } = render(<HomePage />);
+    fireEvent.click(await screen.findByLabelText(/切换赛季/));
+    await screen.findByText("当前赛季");
+    expect(requestedSeasonId()).toBeUndefined();
+    fireEvent.click(container.querySelector(".season-choice.selected")!);
+    expect(requestedSeasonId()).toBe(old.id);
+    await act(async () => state.show());
+    expect(state.getHomeDashboard).toHaveBeenLastCalledWith(old.id);
+  });
+
+  it("retries the picker and ignores a late response after selecting a different season", async () => {
+    let finish!: (value: unknown) => void;
+    const past = { ...season, id: "past", status: "ARCHIVED", name: "上届比赛" };
+    state.getHomeDashboard.mockResolvedValueOnce({ ...dashboard, season })
+      .mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
+      .mockResolvedValueOnce({ ...dashboard, season });
+    state.getPublicSeasons.mockRejectedValueOnce(new Error("offline")).mockResolvedValue([season, past]);
+    render(<HomePage />);
+    fireEvent.click(await screen.findByLabelText(/切换赛季/));
+    fireEvent.click(await screen.findByText(/赛季列表读取失败/));
+    fireEvent.click(await screen.findByText("上届比赛"));
+    expect(viewingSeason()?.id).toBe(past.id);
+    fireEvent.click(screen.getByLabelText(/切换赛季/));
+    fireEvent.click(await screen.findByText("当前赛季"));
+    await act(async () => finish({ ...dashboard, season: past, honors }));
+    expect(viewingSeason()?.id).toBe(season.id);
+    expect(screen.queryByText("赛季名次")).toBeNull();
   });
 
   it("discards a late response with last season's winners", async () => {

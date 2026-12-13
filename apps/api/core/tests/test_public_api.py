@@ -4,7 +4,8 @@ import pytest
 from django.test import Client
 from django.utils import timezone
 
-from core.models import Division, Game, Season, Team
+from core.models import Account, Division, Game, Season, Team
+from core.services.season_lifecycle import apply_season_lifecycle, preview_season_lifecycle
 from core.tests.factories import placeholder_game, season
 
 pytestmark = pytest.mark.django_db
@@ -86,12 +87,72 @@ def test_home_dashboard_aggregates_public_games_by_date():
     assert payload["calendar_end_date"] == (game.date + timedelta(days=2)).isoformat()
 
 
-def test_archived_schedule_is_not_public():
-    archived = season(status=Season.Status.ARCHIVED)
-    placeholder_game(archived)
+def test_archived_schedule_without_honors_is_browsable_not_claimable():
+    archived = season()
+    game = placeholder_game(archived)
+    game.date -= timedelta(days=380)
+    game.save(update_fields=["date"])
+    actor = Account.objects.create_user(username="archiver", role=Account.Role.SUPERADMIN)
+    options = {
+        "expected_season_version": archived.version,
+        "target_status": Season.Status.ARCHIVED,
+    }
+    preview = preview_season_lifecycle(season=archived, **options)
+    assert preview["can_apply"]
+    assert Client().get("/api/v1/public/season").json()["id"] == str(archived.pk)
+    apply_season_lifecycle(
+        actor=actor, season_id=archived.id, impact_hash=preview["impact_hash"], **options
+    )
     response = Client().get("/api/v1/public/games")
     assert response.status_code == 200
-    assert response.json() == {"items": [], "total": 0, "page": 1, "page_size": 100}
+    assert response.json()["items"][0]["id"] == str(game.pk)
+    assert Client().get("/api/v1/public/season").status_code == 404
+    assert Client().get("/api/v1/public/season?browse=true").json()["id"] == str(archived.pk)
+    schedule = Client().get("/api/v1/public/schedule-days").json()
+    assert schedule["archived"] is True
+    assert schedule["focus_date"] == game.date.isoformat()
+    assert [day["date"] for day in schedule["days"]] == [game.date.isoformat()]
+
+
+def test_season_browsing_is_paginated_and_rejects_private_seasons_and_void_games():
+    public = season()
+    archived = season(Season.Status.ARCHIVED)
+    private = season(Season.Status.SETUP, "筹备")
+    public_game = placeholder_game(public)
+    old_game = placeholder_game(archived)
+    private_game = placeholder_game(private)
+    client = Client()
+    url = "/api/v1/public/"
+    for page, expected in [(1, [public]), (2, [archived]), (3, [])]:
+        result = client.get(url + "seasons", {"page": page, "page_size": 1}).json()
+        assert result["total"] == 2
+        assert [item["id"] for item in result["items"]] == [str(s.id) for s in expected]
+        assert all(set(item) == {"id", "name", "year", "status"} for item in result["items"])
+    for endpoint in (
+        "home", "season", "games", "schedule-days", "standings", "brackets",
+        "leaderboards/teams", "leaderboards/players", "scoresheet-games", "scoresheet-stats",
+    ):
+        denied = client.get(url + endpoint, {"season_id": private.id})
+        assert denied.status_code == 404
+        assert denied.json()["code"] == "NO_PUBLIC_SEASON"
+    assert client.get(url + "games").json()["items"][0]["id"] == str(public_game.id)
+    selected = {"season_id": archived.id}
+    for endpoint in ("games", "schedule-days"):
+        result = client.get(url + endpoint, selected).json()
+        rows = result["items"] if endpoint == "games" else result["days"][0]["games"]
+        assert [game["id"] for game in rows] == [str(old_game.id)]
+    for endpoint in (
+        "standings", "brackets", "leaderboards/teams", "leaderboards/players", "scoresheet-games"
+    ):
+        assert client.get(url + endpoint, selected).json()["season_id"] == str(archived.id)
+    wrong_division = {**selected, "division_id": public_game.division_id}
+    assert client.get(url + "leaderboards/teams", wrong_division).status_code == 404
+    assert client.get(url + "schedule-days", wrong_division).json()["days"] == []
+    Game.objects.filter(pk=old_game.pk).update(status=Game.Status.VOID)
+    assert client.get(url + "games", selected).json()["total"] == 0
+    for game in (private_game, old_game):
+        for suffix in ("", "/detail"):
+            assert client.get(url + f"games/{game.id}{suffix}").status_code == 404
 
 
 def test_public_schedule_is_paginated_without_losing_filters():

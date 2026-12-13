@@ -128,6 +128,7 @@ def _error(error: LeaderboardError):
 )
 def team_leaderboard(
     request: HttpRequest,
+    season_id: UUID | None = None,
     division_id: UUID | None = None,
     sort: str = "points_per_game",
     order: str = "desc",
@@ -137,6 +138,7 @@ def team_leaderboard(
     del request
     try:
         return build_team_leaderboard(
+            season_id=season_id,
             division_id=division_id,
             sort=sort,
             order=order,
@@ -153,6 +155,7 @@ def team_leaderboard(
 )
 def player_leaderboard(
     request: HttpRequest,
+    season_id: UUID | None = None,
     division_id: UUID | None = None,
     sort: str = "points_per_game",
     order: str = "desc",
@@ -162,6 +165,7 @@ def player_leaderboard(
     del request
     try:
         return build_player_leaderboard(
+            season_id=season_id,
             division_id=division_id,
             sort=sort,
             order=order,
@@ -178,6 +182,7 @@ def player_leaderboard(
 )
 def published_games(
     request: HttpRequest,
+    season_id: UUID | None = None,
     division_id: UUID | None = None,
     page: int = 1,
     page_size: int = 30,
@@ -185,7 +190,7 @@ def published_games(
     del request
     try:
         return list_published_game_summaries(
-            division_id=division_id, page=page, page_size=page_size
+            season_id=season_id, division_id=division_id, page=page, page_size=page_size
         )
     except LeaderboardError as error:
         return _error(error)

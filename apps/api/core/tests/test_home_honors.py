@@ -141,7 +141,7 @@ def test_four_divisions_use_official_round_robin_third_and_ignore_relegation():
     assert _home()["honors"] == []
 
 
-def test_offseason_only_shows_last_archived_honors_until_next_publication():
+def test_offseason_defaults_to_last_archive_and_next_publication_keeps_history():
     older = season(Season.Status.ARCHIVED, "往届")
     previous = season(Season.Status.ARCHIVED, "上届")
     for target in (older, previous):
@@ -155,30 +155,40 @@ def test_offseason_only_shows_last_archived_honors_until_next_publication():
     Season.objects.filter(pk=older.pk).update(ends_on=older.ends_on + timedelta(days=90))
     upcoming = season(Season.Status.SETUP, "筹备中的比赛")
     payload = _home()
-    assert payload["mode"] == "HONORS"
+    assert payload["mode"] == "TODAY"
     assert payload["season"] == {
+        "id": str(previous.id),
+        "status": "ARCHIVED",
         "name": previous.name,
         "year": previous.year,
-        "starts_on": None,
-        "ends_on": None,
+        "starts_on": previous.starts_on.isoformat(),
+        "ends_on": previous.ends_on.isoformat(),
     }
     assert payload["honors"][0]["champion"] == "男篮2"
-    assert payload["games"] == payload["daily_game_counts"] == []
-    assert payload["total_games"] == 0
-    assert payload["calendar_start_date"] is payload["calendar_end_date"] is None
+    assert len(payload["games"]) == payload["total_games"] == 3
+    assert payload["daily_game_counts"][0]["game_count"] == 3
+    assert payload["calendar_start_date"] == payload["calendar_end_date"]
+    assert payload["calendar_start_date"] == previous.starts_on.isoformat()
     assert Client().get("/api/v1/public/season").status_code == 404
-    assert Client().get("/api/v1/public/brackets").status_code == 404
-    assert Client().get("/api/v1/public/standings").status_code == 404
-    assert Client().get("/api/v1/public/games").json()["items"] == []
-    assert Client().get("/api/v1/public/schedule-days").json()["days"] == []
+    for path in ("brackets", "standings"):
+        assert Client().get(f"/api/v1/public/{path}").json()["season_id"] == str(previous.id)
+    assert Client().get("/api/v1/public/games").json()["total"] == 3
+    assert Client().get("/api/v1/public/schedule-days").json()["total_games"] == 3
     final = Game.objects.get(season=previous, stage=Game.Stage.FINAL)
-    assert Client().get(f"/api/v1/public/games/{final.id}/detail").status_code == 404
 
     Season.objects.filter(pk=upcoming.pk).update(status=Season.Status.PUBLISHED)
     payload = _home()
     assert payload["season"]["name"] == upcoming.name
     assert payload["honors"] == []
     assert payload["mode"] == "EMPTY"
+    assert Client().get("/api/v1/public/season").json()["id"] == str(upcoming.pk)
+    history = Client().get("/api/v1/public/home", {"season_id": previous.id}).json()
+    assert history["total_games"] == 3
+    detail = Client().get(f"/api/v1/public/games/{final.id}/detail").json()
+    assert detail["season"]["id"] == str(previous.id)
+    assert detail["game"]["status"] == "FORFEIT"
+    assert detail["stats"] is None
+    assert not detail["game"]["leader_adjustable"]
 
 
 def test_incomplete_last_season_does_not_fall_back_to_older_results():
@@ -190,4 +200,7 @@ def test_incomplete_last_season_does_not_fall_back_to_older_results():
     Game.objects.filter(season=previous, stage=Game.Stage.FINAL).update(
         status=Game.Status.VOID, home_score=None, away_score=None
     )
-    assert Client().get("/api/v1/public/home").status_code == 404
+    payload = _home()
+    assert payload["season"]["id"] == str(previous.id)
+    assert payload["honors"] == []
+    assert payload["total_games"] == 2

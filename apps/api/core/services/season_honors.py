@@ -1,29 +1,11 @@
 """Home-page results are derived from official games, never a second leaderboard."""
 
-from core.models import AdminAuditLog, Game, Season
+from core.models import Game, Season
 from core.services.brackets import build_brackets
 from core.services.standings import build_standings
 
 DISPLAY_ORDER = {"男甲": 0, "女甲": 1, "男乙": 2, "女乙": 3, "男篮": 0, "女篮": 1}
 OFFICIAL_RESULTS = (Game.Status.COMPLETED, Game.Status.FORFEIT)
-
-
-def last_archived_season() -> Season | None:
-    # Corrections can change updated_at, and the configured dates need not match publication.
-    archived = Season.objects.filter(status=Season.Status.ARCHIVED)
-    last_id = (
-        AdminAuditLog.objects.filter(
-            action="SEASON_LIFECYCLE_APPLIED",
-            object_type="Season",
-            after__status=Season.Status.ARCHIVED,
-        )
-        .order_by("-created_at", "-id")
-        .values_list("object_id", flat=True)
-        .first()
-    )
-    if last_id:
-        return archived.filter(pk=last_id).first()
-    return archived.order_by("-ends_on", "-created_at", "-id").first()
 
 
 def _loser(game):

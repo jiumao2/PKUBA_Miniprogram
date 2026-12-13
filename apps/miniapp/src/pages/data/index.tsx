@@ -11,6 +11,7 @@ import {
 
 import { api } from "../../api";
 import { navigateToOnce } from "../../navigation";
+import { viewingSeason } from "../../publicSeason";
 import { gameDetailRoute } from "../../routes";
 import { usePublicPageShare } from "../../sharing";
 import { syncTabBar } from "../../tabbar";
@@ -44,6 +45,8 @@ export default function DataPage() {
   const [error, setError] = useState("");
   const requestVersion = useRef(0);
   const seasonRequestVersion = useRef(0);
+  const [seasonId, setSeasonId] = useState(viewingSeason()?.id);
+  const [resolvedSeason, setResolvedSeason] = useState<{ id: string } | null>(null);
   const [refreshVersion, setRefreshVersion] = useState(0);
   const order = tab === "teams" ? teamOrder : playerOrder;
 
@@ -54,12 +57,26 @@ export default function DataPage() {
 
   useDidShow(() => {
     syncTabBar(3);
+    const next = viewingSeason()?.id;
+    if (next !== seasonId) {
+      requestVersion.current += 1;
+      seasonRequestVersion.current += 1;
+      selectedDivisionId.current = "";
+      setSeasonId(next);
+      setResolvedSeason(null);
+      setDivisions([]); setDivisionId("");
+      setTeams([]); setPlayers([]); setGames([]);
+      setPlayerPage(1); setPlayerTotal(0); setError("");
+      setLoading(true);
+    }
     setRefreshVersion((value) => value + 1);
   });
   useEffect(() => {
     const version = ++seasonRequestVersion.current;
-    void api.getCurrentSeason().then((season) => {
+    void api.getCurrentSeason({ seasonId }).then((season) => {
       if (version !== seasonRequestVersion.current) return;
+      if (seasonId && season.id !== seasonId) throw new Error("所选赛季暂不可查看。");
+      setResolvedSeason({ id: season.id });
       setDivisions(season.divisions);
       const initial = season.divisions.find((division) => division.code === "men-a") ?? season.divisions[0];
       const nextDivisionId = season.divisions.some((division) => division.id === selectedDivisionId.current)
@@ -82,14 +99,14 @@ export default function DataPage() {
     return () => {
       seasonRequestVersion.current += 1;
     };
-  }, [refreshVersion]);
+  }, [refreshVersion, seasonId]);
   useEffect(() => {
-    if (!divisionId) return;
+    if (!divisionId || !resolvedSeason) return;
     const version = requestVersion.current + 1;
     requestVersion.current = version;
     setLoading(true);
     setError("");
-    const division = `division_id=${encodeURIComponent(divisionId)}`;
+    const division = `division_id=${encodeURIComponent(divisionId)}&season_id=${encodeURIComponent(resolvedSeason.id)}`;
     const task = tab === "teams"
       ? loadCompleteList(
           (page, pageSize) => api.getTeamLeaderboard(
@@ -120,7 +137,7 @@ export default function DataPage() {
     }).finally(() => {
       if (requestVersion.current === version) setLoading(false);
     });
-  }, [divisionId, order, playerPage, playerSort, refreshVersion, tab, teamSort]);
+  }, [divisionId, order, playerPage, playerSort, resolvedSeason, tab, teamSort]);
 
   const sorts = tab === "teams" ? TEAM_SORTS : PLAYER_SORTS;
   function selectSort(nextSort: string) {

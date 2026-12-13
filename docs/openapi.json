@@ -92,11 +92,82 @@
         ]
       }
     },
+    "/api/v1/public/seasons": {
+      "get": {
+        "operationId": "core_api_list_public_seasons",
+        "summary": "List Public Seasons",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "default": 1,
+              "title": "Page",
+              "type": "integer"
+            },
+            "required": false
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "schema": {
+              "default": 100,
+              "title": "Page Size",
+              "type": "integer"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicSeasonPageOut"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "public"
+        ]
+      }
+    },
     "/api/v1/public/season": {
       "get": {
         "operationId": "core_api_get_current_season",
         "summary": "Get Current Season",
-        "parameters": [],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "season_id",
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Season Id"
+            },
+            "required": false
+          },
+          {
+            "in": "query",
+            "name": "browse",
+            "schema": {
+              "default": false,
+              "title": "Browse",
+              "type": "boolean"
+            },
+            "required": false
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -128,7 +199,25 @@
       "get": {
         "operationId": "core_api_home_dashboard",
         "summary": "Home Dashboard",
-        "parameters": [],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "season_id",
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Season Id"
+            },
+            "required": false
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -161,6 +250,23 @@
         "operationId": "core_api_list_games",
         "summary": "List Games",
         "parameters": [
+          {
+            "in": "query",
+            "name": "season_id",
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Season Id"
+            },
+            "required": false
+          },
           {
             "in": "query",
             "name": "division_id",
@@ -260,6 +366,16 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -272,6 +388,23 @@
         "operationId": "core_api_schedule_days",
         "summary": "Schedule Days",
         "parameters": [
+          {
+            "in": "query",
+            "name": "season_id",
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Season Id"
+            },
+            "required": false
+          },
           {
             "in": "query",
             "name": "division_id",
@@ -398,6 +531,16 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -409,7 +552,25 @@
       "get": {
         "operationId": "core_api_standings",
         "summary": "Standings",
-        "parameters": [],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "season_id",
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Season Id"
+            },
+            "required": false
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -441,7 +602,25 @@
       "get": {
         "operationId": "core_api_brackets",
         "summary": "Brackets",
-        "parameters": [],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "season_id",
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Season Id"
+            },
+            "required": false
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -562,6 +741,23 @@
         "parameters": [
           {
             "in": "query",
+            "name": "season_id",
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Season Id"
+            },
+            "required": false
+          },
+          {
+            "in": "query",
             "name": "division_id",
             "schema": {
               "anyOf": [
@@ -662,6 +858,23 @@
         "parameters": [
           {
             "in": "query",
+            "name": "season_id",
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Season Id"
+            },
+            "required": false
+          },
+          {
+            "in": "query",
             "name": "division_id",
             "schema": {
               "anyOf": [
@@ -760,6 +973,23 @@
         "operationId": "core_api_public_stats_published_games",
         "summary": "Published Games",
         "parameters": [
+          {
+            "in": "query",
+            "name": "season_id",
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Season Id"
+            },
+            "required": false
+          },
           {
             "in": "query",
             "name": "division_id",
@@ -11823,6 +12053,23 @@
               "title": "Game Id"
             },
             "required": false
+          },
+          {
+            "in": "query",
+            "name": "season_id",
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Season Id"
+            },
+            "required": false
           }
         ],
         "responses": {
@@ -11836,6 +12083,16 @@
                   },
                   "title": "Response",
                   "type": "array"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScoresheetErrorOut"
                 }
               }
             }
@@ -11935,6 +12192,66 @@
         "title": "HealthOut",
         "type": "object"
       },
+      "PublicSeasonPageOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PublicSeasonSummaryOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "title": "Page Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "title": "PublicSeasonPageOut",
+        "type": "object"
+      },
+      "PublicSeasonSummaryOut": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "year": {
+            "title": "Year",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "year",
+          "status"
+        ],
+        "title": "PublicSeasonSummaryOut",
+        "type": "object"
+      },
       "DivisionOut": {
         "properties": {
           "id": {
@@ -11980,16 +12297,16 @@
             "title": "Name",
             "type": "string"
           },
-          "competition_type": {
-            "title": "Competition Type",
-            "type": "string"
-          },
           "year": {
             "title": "Year",
             "type": "integer"
           },
           "status": {
             "title": "Status",
+            "type": "string"
+          },
+          "competition_type": {
+            "title": "Competition Type",
             "type": "string"
           },
           "starts_on": {
@@ -12017,9 +12334,9 @@
         "required": [
           "id",
           "name",
-          "competition_type",
           "year",
           "status",
+          "competition_type",
           "starts_on",
           "ends_on",
           "version",
@@ -12361,6 +12678,11 @@
       },
       "HomeSeasonOut": {
         "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -12368,6 +12690,10 @@
           "year": {
             "title": "Year",
             "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
           },
           "starts_on": {
             "anyOf": [
@@ -12395,8 +12721,10 @@
           }
         },
         "required": [
+          "id",
           "name",
           "year",
+          "status",
           "starts_on",
           "ends_on"
         ],
@@ -12463,6 +12791,10 @@
             "title": "Today",
             "type": "string"
           },
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          },
           "focus_date": {
             "anyOf": [
               {
@@ -12521,6 +12853,7 @@
         },
         "required": [
           "today",
+          "archived",
           "focus_date",
           "days",
           "previous_cursor",
@@ -13056,6 +13389,9 @@
       },
       "PublicGameDetailOut": {
         "properties": {
+          "season": {
+            "$ref": "#/components/schemas/PublicSeasonSummaryOut"
+          },
           "game": {
             "$ref": "#/components/schemas/GameOut"
           },
@@ -13078,6 +13414,7 @@
           }
         },
         "required": [
+          "season",
           "game",
           "stats",
           "group_photos"

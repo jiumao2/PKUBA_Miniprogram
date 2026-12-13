@@ -51,6 +51,25 @@ describe("ScheduleDayScroller initial focus", () => {
     has_previous: true, has_next: true, total_games: 10,
   };
 
+  it("uses the selected archive for initial, range and cursor requests without a today button", async () => {
+    state.getScheduleDays.mockResolvedValue({
+      ...windowResult, archived: true, focus_date: "2023-09-01",
+      days: [{ date: "2023-09-01", games: [{ id: "old" }] }],
+    });
+    const props = { seasonId: "old-id", onGameClick: vi.fn() };
+    const { rerender, container } = render(<ScheduleDayScroller {...props} refreshKey={1} />);
+    await screen.findByText("比赛列表");
+    expect(screen.queryByText("回到今天")).toBeNull();
+    rerender(<ScheduleDayScroller {...props} refreshKey={2} />);
+    await waitFor(() => expect(state.getScheduleDays).toHaveBeenCalledTimes(2));
+    fireEvent.touchStart(container.querySelector(".schedule-day-scroll")!);
+    await act(async () => state.upper());
+    await act(async () => state.lower());
+    const params = state.getScheduleDays.mock.calls.map(([q]) => new URLSearchParams(q));
+    expect(params.map((q) => q.get("direction"))).toEqual(["initial", "range", "before", "after"]);
+    expect(params.every((q) => q.get("season_id") === "old-id")).toBe(true);
+  });
+
   it("keeps the native sibling position stable while refreshing and after failure", async () => {
     let rejectRefresh!: (reason: Error) => void;
     state.getScheduleDays.mockResolvedValueOnce(windowResult)

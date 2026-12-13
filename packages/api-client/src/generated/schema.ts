@@ -55,6 +55,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/public/seasons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Public Seasons */
+        get: operations["core_api_list_public_seasons"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/public/season": {
         parameters: {
             query?: never;
@@ -2662,6 +2679,31 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /** PublicSeasonPageOut */
+        PublicSeasonPageOut: {
+            /** Items */
+            items: components["schemas"]["PublicSeasonSummaryOut"][];
+            /** Total */
+            total: number;
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+        };
+        /** PublicSeasonSummaryOut */
+        PublicSeasonSummaryOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Year */
+            year: number;
+            /** Status */
+            status: string;
+        };
         /** DivisionOut */
         DivisionOut: {
             /**
@@ -2687,12 +2729,12 @@ export interface components {
             id: string;
             /** Name */
             name: string;
-            /** Competition Type */
-            competition_type: string;
             /** Year */
             year: number;
             /** Status */
             status: string;
+            /** Competition Type */
+            competition_type: string;
             /**
              * Starts On
              * Format: date
@@ -2822,10 +2864,17 @@ export interface components {
         };
         /** HomeSeasonOut */
         HomeSeasonOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
             /** Name */
             name: string;
             /** Year */
             year: number;
+            /** Status */
+            status: string;
             /** Starts On */
             starts_on: string | null;
             /** Ends On */
@@ -2859,6 +2908,8 @@ export interface components {
              * Format: date
              */
             today: string;
+            /** Archived */
+            archived: boolean;
             /** Focus Date */
             focus_date: string | null;
             /** Days */
@@ -3070,6 +3121,7 @@ export interface components {
         };
         /** PublicGameDetailOut */
         PublicGameDetailOut: {
+            season: components["schemas"]["PublicSeasonSummaryOut"];
             game: components["schemas"]["GameOut"];
             stats: components["schemas"]["PublicScoresheetStatOut"] | null;
             /** Group Photos */
@@ -8180,9 +8232,35 @@ export interface operations {
             };
         };
     };
+    core_api_list_public_seasons: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicSeasonPageOut"];
+                };
+            };
+        };
+    };
     core_api_get_current_season: {
         parameters: {
-            query?: never;
+            query?: {
+                season_id?: string | null;
+                browse?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -8211,7 +8289,9 @@ export interface operations {
     };
     core_api_home_dashboard: {
         parameters: {
-            query?: never;
+            query?: {
+                season_id?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -8241,6 +8321,7 @@ export interface operations {
     core_api_list_games: {
         parameters: {
             query?: {
+                season_id?: string | null;
                 division_id?: string | null;
                 team_id?: string | null;
                 date_from?: string | null;
@@ -8263,11 +8344,21 @@ export interface operations {
                     "application/json": components["schemas"]["GamePageOut"];
                 };
             };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
         };
     };
     core_api_schedule_days: {
         parameters: {
             query?: {
+                season_id?: string | null;
                 division_id?: string | null;
                 direction?: string;
                 cursor?: string | null;
@@ -8300,11 +8391,22 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorOut"];
                 };
             };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
         };
     };
     core_api_standings: {
         parameters: {
-            query?: never;
+            query?: {
+                season_id?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -8333,7 +8435,9 @@ export interface operations {
     };
     core_api_brackets: {
         parameters: {
-            query?: never;
+            query?: {
+                season_id?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -8425,6 +8529,7 @@ export interface operations {
     core_api_public_stats_team_leaderboard: {
         parameters: {
             query?: {
+                season_id?: string | null;
                 division_id?: string | null;
                 sort?: string;
                 order?: string;
@@ -8469,6 +8574,7 @@ export interface operations {
     core_api_public_stats_player_leaderboard: {
         parameters: {
             query?: {
+                season_id?: string | null;
                 division_id?: string | null;
                 sort?: string;
                 order?: string;
@@ -8513,6 +8619,7 @@ export interface operations {
     core_api_public_stats_published_games: {
         parameters: {
             query?: {
+                season_id?: string | null;
                 division_id?: string | null;
                 page?: number;
                 page_size?: number;
@@ -15573,6 +15680,7 @@ export interface operations {
         parameters: {
             query?: {
                 game_id?: string | null;
+                season_id?: string | null;
             };
             header?: never;
             path?: never;
@@ -15587,6 +15695,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PublicScoresheetStatOut"][];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScoresheetErrorOut"];
                 };
             };
         };

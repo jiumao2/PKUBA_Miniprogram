@@ -8,6 +8,7 @@ from uuid import UUID
 from django.db.models import F
 
 from core.models import Game, GamePlayerStat, ScoresheetPublication, Season, Team
+from core.services.public_seasons import browse_season
 
 TEAM_SORT_FIELDS = {
     "points_per_game",
@@ -59,10 +60,10 @@ class _PlayerAccumulator:
     personal_fouls: int = 0
 
 
-def _public_season() -> Season:
-    season = Season.objects.filter(status=Season.Status.PUBLISHED).first()
+def _public_season(season_id: UUID | None) -> Season:
+    season = browse_season(season_id)
     if season is None:
-        raise LeaderboardError("NO_PUBLIC_SEASON", "当前处于休赛期，暂无公开赛季。", status=404)
+        raise LeaderboardError("NO_PUBLIC_SEASON", "暂无可查看的赛季。", status=404)
     return season
 
 
@@ -71,7 +72,7 @@ def _validated_division(season: Season, division_id: UUID | None):
         return None
     division = season.divisions.filter(id=division_id).first()
     if division is None:
-        raise LeaderboardError("DIVISION_NOT_FOUND", "当前公开赛季中不存在该组别。", status=404)
+        raise LeaderboardError("DIVISION_NOT_FOUND", "所选赛季中不存在该组别。", status=404)
     return division
 
 
@@ -100,13 +101,14 @@ def _paginate(rows: list[dict], page: int, page_size: int) -> tuple[list[dict], 
 
 def build_team_leaderboard(
     *,
+    season_id: UUID | None = None,
     division_id: UUID | None,
     sort: str,
     order: str,
     page: int,
     page_size: int,
 ) -> dict[str, object]:
-    season = _public_season()
+    season = _public_season(season_id)
     division = _validated_division(season, division_id)
     page, page_size = _validated_page(page, page_size)
     if sort not in TEAM_SORT_FIELDS:
@@ -224,13 +226,14 @@ def build_team_leaderboard(
 
 def build_player_leaderboard(
     *,
+    season_id: UUID | None = None,
     division_id: UUID | None,
     sort: str,
     order: str,
     page: int,
     page_size: int,
 ) -> dict[str, object]:
-    season = _public_season()
+    season = _public_season(season_id)
     division = _validated_division(season, division_id)
     page, page_size = _validated_page(page, page_size)
     if sort not in PLAYER_SORT_FIELDS:
@@ -332,14 +335,15 @@ def build_player_leaderboard(
 
 
 def list_published_game_summaries(
-    *, division_id: UUID | None, page: int, page_size: int
+    *, season_id: UUID | None = None, division_id: UUID | None, page: int, page_size: int
 ) -> dict[str, object]:
-    season = _public_season()
+    season = _public_season(season_id)
     division = _validated_division(season, division_id)
     page, page_size = _validated_page(page, page_size)
     publications = ScoresheetPublication.objects.filter(
         current_for_scoresheets__isnull=False,
         scoresheet__game__season=season,
+        scoresheet__game__status=Game.Status.COMPLETED,
     ).select_related(
         "scoresheet__game__division",
         "scoresheet__game__home_team",

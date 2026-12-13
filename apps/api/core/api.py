@@ -40,7 +40,8 @@ from .api_scoresheets import router as scoresheet_router
 from .models import Game, GameMediaAsset, ScoresheetPublication, Season
 from .services.brackets import build_brackets
 from .services.game_media import issue_media_ticket
-from .services.season_honors import build_season_honors, last_archived_season
+from .services.public_seasons import VISIBLE_STATUSES, browse_season, browse_seasons
+from .services.season_honors import build_season_honors
 from .services.standings import build_standings
 from .services.worker_health import migration_readiness, worker_readiness
 
@@ -85,12 +86,22 @@ class DivisionOut(Schema):
     version: int
 
 
-class SeasonOut(Schema):
+class PublicSeasonSummaryOut(Schema):
     id: UUID
     name: str
-    competition_type: str
     year: int
     status: str
+
+
+class PublicSeasonPageOut(Schema):
+    items: list[PublicSeasonSummaryOut]
+    total: int
+    page: int
+    page_size: int
+
+
+class SeasonOut(PublicSeasonSummaryOut):
+    competition_type: str
     starts_on: date
     ends_on: date
     version: int
@@ -139,6 +150,7 @@ class ScheduleDayOut(Schema):
 
 class ScheduleDaysOut(Schema):
     today: date
+    archived: bool
     focus_date: date | None
     days: list[ScheduleDayOut]
     previous_cursor: date | None
@@ -157,6 +169,7 @@ class PublicGroupPhotoOut(Schema):
 
 
 class PublicGameDetailOut(Schema):
+    season: PublicSeasonSummaryOut
     game: GameOut
     stats: PublicScoresheetStatOut | None
     group_photos: list[PublicGroupPhotoOut]
@@ -167,9 +180,7 @@ class DailyGameCountOut(Schema):
     game_count: int
 
 
-class HomeSeasonOut(Schema):
-    name: str
-    year: int
+class HomeSeasonOut(PublicSeasonSummaryOut):
     starts_on: date | None
     ends_on: date | None
 
@@ -288,19 +299,16 @@ class BracketsOut(Schema):
     divisions: list[DivisionBracketOut]
 
 
-def current_public_season() -> Season | None:
-    return (
-        Season.objects.filter(status=Season.Status.PUBLISHED)
-        .prefetch_related("divisions")
-        .first()
-    )
+def _season_unavailable():
+    return Status(404, {"code": "NO_PUBLIC_SEASON", "message": "暂无可查看的赛季。"})
 
 
 def public_games() -> QuerySet[Game]:
     return (
-        Game.objects.filter(season__status=Season.Status.PUBLISHED)
+        Game.objects.filter(season__status__in=VISIBLE_STATUSES)
         .exclude(status=Game.Status.VOID)
         .select_related(
+            "season",
             "division",
             "group",
             "period",
@@ -336,7 +344,9 @@ def serialize_game(game: Game) -> dict[str, object]:
         "home_score": game.home_score,
         "away_score": game.away_score,
         "participants_resolved": bool(game.home_team_id and game.away_team_id),
-        "leader_adjustable": game.leader_adjustable,
+        "leader_adjustable": (
+            game.season.status == Season.Status.PUBLISHED and game.leader_adjustable
+        ),
         "status": game.status,
         "version": game.version,
     }
@@ -464,11 +474,35 @@ def health(request: HttpRequest):
     return payload if status_code == 200 else Status(status_code, payload)
 
 
-@public.get("/season", response={200: SeasonOut, 404: ErrorOut})
-def get_current_season(request: HttpRequest):
+@public.get("/seasons", response=PublicSeasonPageOut)
+def list_public_seasons(request: HttpRequest, page: int = 1, page_size: int = 100):
     del request
-    season = current_public_season()
+    page = max(page, 1)
+    page_size = min(max(page_size, 1), 100)
+    start = (page - 1) * page_size
+    seasons = browse_seasons()
+    return {
+        "items": list(seasons[start : start + page_size]),
+        "total": seasons.count(),
+        "page": page,
+        "page_size": page_size,
+    }
+
+
+@public.get("/season", response={200: SeasonOut, 404: ErrorOut})
+def get_current_season(
+    request: HttpRequest, season_id: UUID | None = None, browse: bool = False
+):
+    del request
+    # The unqualified endpoint also drives registration and the admin workspace.
+    season = (
+        browse_season(season_id)
+        if browse or season_id
+        else Season.objects.filter(status=Season.Status.PUBLISHED).first()
+    )
     if season is None:
+        if browse or season_id:
+            return _season_unavailable()
         return Status(
             404,
             {"code": "NO_PUBLIC_SEASON", "message": "当前处于休赛期，暂无公开赛季。"},
@@ -524,32 +558,11 @@ def _home_summary_games(
 
 
 @public.get("/home", response={200: HomeDashboardOut, 404: ErrorOut})
-def home_dashboard(request: HttpRequest):
+def home_dashboard(request: HttpRequest, season_id: UUID | None = None):
     del request
-    season = current_public_season()
+    season = browse_season(season_id)
     if season is None:
-        previous = last_archived_season()
-        if previous and (honors := build_season_honors(previous)):
-            return {
-                "mode": "HONORS",
-                "season": {
-                    "name": previous.name,
-                    "year": previous.year,
-                    "starts_on": None,
-                    "ends_on": None,
-                },
-                "honors": honors,
-                "display_date": None,
-                "total_games": 0,
-                "games": [],
-                "calendar_start_date": None,
-                "calendar_end_date": None,
-                "daily_game_counts": [],
-            }
-        return Status(
-            404,
-            {"code": "NO_PUBLIC_SEASON", "message": "当前处于休赛期，暂无公开赛季。"},
-        )
+        return _season_unavailable()
     today = timezone.localdate()
     games = public_games().filter(season=season)
     sparse_counts = list(
@@ -643,9 +656,10 @@ def home_dashboard(request: HttpRequest):
     }
 
 
-@public.get("/games", response=GamePageOut)
+@public.get("/games", response={200: GamePageOut, 404: ErrorOut})
 def list_games(
     request: HttpRequest,
+    season_id: UUID | None = None,
     division_id: UUID | None = None,
     team_id: UUID | None = None,
     date_from: date | None = None,
@@ -654,7 +668,10 @@ def list_games(
     page_size: int = 100,
 ):
     del request
-    games = public_games()
+    season = browse_season(season_id)
+    if season_id and not season:
+        return _season_unavailable()
+    games = public_games().filter(season=season)
     if division_id:
         games = games.filter(division_id=division_id)
     if team_id:
@@ -677,10 +694,11 @@ def list_games(
 
 @public.get(
     "/schedule-days",
-    response={200: ScheduleDaysOut, 400: ErrorOut},
+    response={200: ScheduleDaysOut, 400: ErrorOut, 404: ErrorOut},
 )
 def schedule_days(
     request: HttpRequest,
+    season_id: UUID | None = None,
     division_id: UUID | None = None,
     direction: str = "initial",
     cursor: date | None = None,
@@ -691,18 +709,22 @@ def schedule_days(
 ):
     del request
     today = timezone.localdate()
-    games = public_games()
+    season = browse_season(season_id)
+    if season_id and not season:
+        return _season_unavailable()
+    archived = bool(season and season.status == Season.Status.ARCHIVED)
+    games = public_games().filter(season=season)
     if division_id:
         games = games.filter(division_id=division_id)
     total_games = games.count()
     match_dates = list(
         games.order_by("date").values_list("date", flat=True).distinct()
     )
-    focus_date = (
-        _nearest_schedule_date(match_dates, anchor_date)
-        if direction == "initial" and anchor_date is not None
-        else today if match_dates else None
-    )
+    focus_date = today if match_dates else None
+    if direction == "initial" and anchor_date is not None:
+        focus_date = _nearest_schedule_date(match_dates, anchor_date)
+    elif archived and match_dates:
+        focus_date = match_dates[-1]
     day_count = min(max(day_count, 1), 5)
 
     if direction == "initial":
@@ -727,7 +749,10 @@ def schedule_days(
         selected_dates = [
             value for value in match_dates if date_from <= value <= date_to
         ]
-        if match_dates and date_from <= today <= date_to and today not in selected_dates:
+        if (
+            not archived and match_dates and date_from <= today <= date_to
+            and today not in selected_dates
+        ):
             selected_dates.append(today)
             selected_dates.sort()
     else:
@@ -749,6 +774,7 @@ def schedule_days(
     last_date = selected_match_dates[-1] if selected_match_dates else None
     return {
         "today": today,
+        "archived": archived,
         "focus_date": focus_date,
         "days": [
             {
@@ -766,26 +792,20 @@ def schedule_days(
 
 
 @public.get("/standings", response={200: StandingsOut, 404: ErrorOut})
-def standings(request: HttpRequest):
+def standings(request: HttpRequest, season_id: UUID | None = None):
     del request
-    season = current_public_season()
+    season = browse_season(season_id)
     if season is None:
-        return Status(
-            404,
-            {"code": "NO_PUBLIC_SEASON", "message": "当前处于休赛期，暂无公开赛季。"},
-        )
+        return _season_unavailable()
     return build_standings(season)
 
 
 @public.get("/brackets", response={200: BracketsOut, 404: ErrorOut})
-def brackets(request: HttpRequest):
+def brackets(request: HttpRequest, season_id: UUID | None = None):
     del request
-    season = current_public_season()
+    season = browse_season(season_id)
     if season is None:
-        return Status(
-            404,
-            {"code": "NO_PUBLIC_SEASON", "message": "当前处于休赛期，暂无公开赛季。"},
-        )
+        return _season_unavailable()
     return build_brackets(season)
 
 
@@ -796,7 +816,7 @@ def get_game(request: HttpRequest, game_id: UUID):
     if game is None:
         return Status(
             404,
-            {"code": "GAME_NOT_FOUND", "message": "比赛不存在或不属于当前公开赛季。"},
+            {"code": "GAME_NOT_FOUND", "message": "比赛不存在或尚未公开。"},
         )
     return serialize_game(game)
 
@@ -811,11 +831,12 @@ def get_game_detail(request: HttpRequest, game_id: UUID):
     if game is None:
         return Status(
             404,
-            {"code": "GAME_NOT_FOUND", "message": "比赛不存在或不属于当前公开赛季。"},
+            {"code": "GAME_NOT_FOUND", "message": "比赛不存在或尚未公开。"},
         )
     publication = (
         ScoresheetPublication.objects.filter(
             current_for_scoresheets__game_id=game.id,
+            scoresheet__game__status=Game.Status.COMPLETED,
         )
         .select_related(
             "scoresheet__game",
@@ -833,6 +854,7 @@ def get_game_detail(request: HttpRequest, game_id: UUID):
         deleted_at__isnull=True,
     ).order_by("sort_order", "created_at")
     return {
+        "season": game.season,
         "game": serialize_game(game),
         "stats": (
             serialize_public_scoresheet_stat(publication) if publication else None

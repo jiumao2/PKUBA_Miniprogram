@@ -1,7 +1,7 @@
-import { Button, Image, Picker, Text, View } from "@tarojs/components";
+import { Button, Image, Picker, ScrollView, Text, View } from "@tarojs/components";
 import Taro, { useDidShow } from "@tarojs/taro";
-import { useMemo, useRef, useState } from "react";
-import { ApiError, type HomeDashboard } from "@pkuba/api-client";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ApiError, type HomeDashboard, type PublicSeason } from "@pkuba/api-client";
 
 import brushNumerals from "../../assets/brush-numerals.png";
 import brushRule from "../../assets/brush-rule.png";
@@ -11,6 +11,7 @@ import weimingLake from "../../assets/weiming-lake.png";
 import { api } from "../../api";
 import { GameTimeline } from "../../components/game-timeline";
 import { navigateToOnce, switchToScheduleDate } from "../../navigation";
+import { rememberSeason, requestedSeasonId } from "../../publicSeason";
 import { gameDetailRoute } from "../../routes";
 import { usePublicPageShare } from "../../sharing";
 import { formatDate } from "../../format";
@@ -48,7 +49,7 @@ function describeHomeLoadFailure(reason: unknown): HomeLoadNotice {
   };
 }
 
-function SeasonMasthead({ season }: { season?: HomeDashboard["season"] }) {
+function SeasonMasthead({ season, onOpen }: { season?: PublicSeason; onOpen: () => void }) {
   const year = String(season?.year ?? "");
   const name = season?.name ?? "";
   // The admin form can include the same year in the cup name. Set it only once.
@@ -57,7 +58,12 @@ function SeasonMasthead({ season }: { season?: HomeDashboard["season"] }) {
   const cup = datedCup?.[3] ?? name;
   const wordmark = cup === "新生杯" ? freshmanWordmark : cup === "北大杯" ? pkuWordmark : null;
   return (
-    <View className="hero">
+    <View
+      className="hero"
+      aria-role={season?.id ? "button" : undefined}
+      aria-label={season?.id ? `切换赛季，正在查看${datedCup ? name : year + name}` : undefined}
+      onClick={season?.id ? onOpen : undefined}
+    >
       <Image className="hero-landscape" src={weimingLake} mode="aspectFit" aria-label="北大篮协 PKUBA·1997" />
       <View className="hero-copy">
         <View className="hero-year" aria-hidden={!!datedCup}>
@@ -74,10 +80,69 @@ function SeasonMasthead({ season }: { season?: HomeDashboard["season"] }) {
             </View>
           ))}
           {datedCup?.[2] && <Text className="hero-year-suffix">{datedCup[2]}</Text>}
+          {season?.id && <View className="season-toggle" aria-hidden />}
         </View>
         <Text className={`hero-title${wordmark ? " hero-transcript" : ""}`}>{name}</Text>
         {wordmark && <Image className="hero-wordmark" src={wordmark} mode="aspectFit" aria-hidden />}
         {name && <Image className="hero-rule" src={brushRule} mode="aspectFit" aria-hidden />}
+      </View>
+    </View>
+  );
+}
+
+function SeasonPicker({ selected, onSelect, onClose }: {
+  selected: string;
+  onSelect: (season: PublicSeason) => void;
+  onClose: () => void;
+}) {
+  const [choices, setChoices] = useState<PublicSeason[]>([]);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setFailed(false);
+    void api.getPublicSeasons().then((items) => {
+      if (active) {
+        setChoices(items);
+        setFailed(!items.length);
+      }
+    }).catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [attempt]);
+
+  return (
+    <View className="season-shade" onClick={onClose} catchMove>
+      <View className="season-sheet" onClick={(event) => event.stopPropagation()}>
+        <View className="season-sheet-header">
+          <Text>选择赛季</Text>
+          <Text className="season-sheet-cancel" aria-role="button" onClick={onClose}>取消</Text>
+        </View>
+        {failed ? (
+          <View className="season-loading" onClick={() => setAttempt((n) => n + 1)}>
+            赛季列表读取失败，点击重试
+          </View>
+        ) : !choices.length ? (
+          <View className="season-loading">正在读取赛季…</View>
+        ) : (
+          <ScrollView className="season-choices" scrollY style={{ height: `${choices.length * 106}rpx` }}>
+            {choices.map((choice) => (
+              <View
+                key={choice.id}
+                className={`season-choice${choice.id === selected ? " selected" : ""}`}
+                aria-role="button"
+                aria-label={`${choice.name}${choice.id === selected ? "，已选中" : ""}`}
+                onClick={() => onSelect(choice)}
+              >
+                <Text className="season-choice-year">{choice.year}</Text>
+                <Text className="season-choice-name">
+                  {choice.name.replace(new RegExp(`^${choice.year}\\s*年?\\s*`), "") || choice.name}
+                </Text>
+                {choice.status === "PUBLISHED" && <Text className="season-choice-status">当前赛季</Text>}
+                <View className="season-choice-check" aria-hidden />
+              </View>
+            ))}
+          </ScrollView>
+        )}
       </View>
     </View>
   );
@@ -88,7 +153,8 @@ export default function HomePage() {
   const [dashboard, setDashboard] = useState<HomeDashboard | null>(null);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<HomeLoadNotice | null>(null);
-  const season = dashboard?.season;
+  const [choosing, setChoosing] = useState(false);
+  const [season, setSeason] = useState<PublicSeason>();
   const honors = dashboard?.honors ?? [];
 
   usePublicPageShare({
@@ -96,38 +162,60 @@ export default function HomePage() {
     path: "/pages/home/index",
   });
 
-  useDidShow(() => {
-    const id = ++requestId.current;
+  function closePicker() {
+    setChoosing(false);
     setTabBarHidden(false);
-    syncTabBar(0);
+  }
+
+  function loadHome(selectedId?: string) {
+    const id = ++requestId.current;
     setLoading(true);
-    setDashboard(null);
     setNotice(null);
-    api.getHomeDashboard()
+    api.getHomeDashboard(selectedId)
       .then(async (home) => {
         // Older servers return the season metadata separately.
         const season = home.season ?? await api.getCurrentSeason();
-        if (id === requestId.current) setDashboard({ ...home, season });
+        if (id !== requestId.current) return;
+        if (selectedId && selectedId !== season.id) throw new Error("该赛季暂不可查看");
+        rememberSeason(season, selectedId);
+        setSeason(season);
+        setDashboard({ ...home, season });
       })
       .catch((reason: unknown) => {
-        if (id === requestId.current) setNotice(describeHomeLoadFailure(reason));
+        if (id !== requestId.current) return;
+        if (reason instanceof ApiError && reason.code === "NO_PUBLIC_SEASON") {
+          rememberSeason(undefined);
+          setSeason(undefined);
+          setDashboard(null);
+          if (selectedId) return loadHome();
+        }
+        setNotice(describeHomeLoadFailure(reason));
       })
       .finally(() => {
         if (id === requestId.current) setLoading(false);
       });
+  }
+
+  useDidShow(() => {
+    closePicker();
+    syncTabBar(0);
+    loadHome(requestedSeasonId());
   });
 
   return (
     <View className="page home-page">
-      <SeasonMasthead season={season} />
+      <SeasonMasthead season={season} onOpen={() => {
+        setTabBarHidden(true);
+        setChoosing(true);
+      }} />
 
       {loading && <State title="正在加载" />}
       {notice && <State title={notice.title} detail={notice.detail} />}
-      {!!honors.length && <SeasonHonors divisions={honors} />}
+      {!loading && !notice && !!honors.length && <SeasonHonors divisions={honors} />}
       {!loading && !notice && dashboard && dashboard.mode !== "HONORS" && (
         <>
           {dashboard.daily_game_counts.some((day) => day.game_count > 0) && (
-            <GameDensity dashboard={dashboard} />
+            <GameDensity key={season?.id} dashboard={dashboard} />
           )}
           <Matchday
             dashboard={dashboard}
@@ -135,7 +223,19 @@ export default function HomePage() {
           />
         </>
       )}
-
+      {choosing && season && <SeasonPicker
+        selected={season.id}
+        onClose={closePicker}
+        onSelect={(choice) => {
+          closePicker();
+          // Explicitly selecting even the default archive pins it for this launch.
+          rememberSeason(choice, choice.id);
+          if (choice.id !== season.id || choice.status !== season.status || notice || loading) {
+            setSeason(choice);
+            loadHome(choice.id);
+          }
+        }}
+      />}
     </View>
   );
 }
@@ -153,7 +253,8 @@ function GameDensity({ dashboard }: { dashboard: HomeDashboard }) {
   );
   const effectiveRange = rangeOptions.some((option) => option.value === range) ? range : "all";
   const rangeIndex = Math.max(0, rangeOptions.findIndex((option) => option.value === effectiveRange));
-  const cells = buildSeasonCalendar(today, days, effectiveRange, seasonStart, seasonEnd);
+  const anchor = season?.status === "ARCHIVED" ? dashboard.calendar_end_date ?? today : today;
+  const cells = buildSeasonCalendar(anchor, days, effectiveRange, seasonStart, seasonEnd);
   const activeCells = cells.filter((cell) => !cell.outside);
   const maxGames = Math.max(0, ...days.map((day) => day.game_count));
   const totalGames = activeCells.reduce((total, day) => total + day.gameCount, 0);

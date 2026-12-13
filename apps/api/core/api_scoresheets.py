@@ -29,6 +29,7 @@ from core.scoresheet_v2.template import load_template_definition
 from core.services.competition_corrections import proposed_game_for_correction
 from core.services.game_media import can_upload_scoresheet_source, issue_media_ticket
 from core.services.idempotency import IdempotencyError, execute_idempotent
+from core.services.public_seasons import VISIBLE_STATUSES, browse_season
 from core.services.scoresheet_recognition import RETRY_DELAYS
 from core.services.scoresheet_renderer import render_scoresheet_pdf
 from core.services.scoresheets import (
@@ -1482,13 +1483,18 @@ def serialize_public_scoresheet_stat(
     }
 
 
-@public_router.get("/scoresheet-stats", response=list[PublicScoresheetStatOut])
-def list_public_scoresheet_stats(request: HttpRequest, game_id: UUID | None = None):
+@public_router.get(
+    "/scoresheet-stats", response={200: list[PublicScoresheetStatOut], 404: ScoresheetErrorOut}
+)
+def list_public_scoresheet_stats(
+    request: HttpRequest, game_id: UUID | None = None, season_id: UUID | None = None
+):
     del request
     publications = (
         ScoresheetPublication.objects.filter(
             current_for_scoresheets__isnull=False,
-            scoresheet__game__season__status=Season.Status.PUBLISHED,
+            scoresheet__game__season__status__in=VISIBLE_STATUSES,
+            scoresheet__game__status=Game.Status.COMPLETED,
         )
         .select_related(
             "scoresheet__game",
@@ -1501,4 +1507,9 @@ def list_public_scoresheet_stats(request: HttpRequest, game_id: UUID | None = No
     )
     if game_id:
         publications = publications.filter(scoresheet__game_id=game_id)
+    if season_id is not None or not game_id:
+        season = browse_season(season_id)
+        if season_id and not season:
+            return Status(404, {"code": "NO_PUBLIC_SEASON", "message": "暂无可查看的赛季。"})
+        publications = publications.filter(scoresheet__game__season=season)
     return [serialize_public_scoresheet_stat(publication) for publication in publications]

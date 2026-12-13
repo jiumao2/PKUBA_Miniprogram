@@ -27,8 +27,147 @@
 
 .hero-year {
   display: flex;
+  align-items: center;
   height: 34rpx;
   margin-left: -6rpx;
+}
+
+.season-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  margin: -3rpx 0 0 13rpx;
+  width: 36rpx;
+  height: 36rpx;
+  border-radius: 50%;
+  background: #ead9cd;
+  color: #a2221b;
+}
+
+.season-toggle::before {
+  content: "";
+  box-sizing: content-box;
+  width: 13rpx;
+  height: 13rpx;
+  margin-top: -6rpx;
+  border: solid currentColor;
+  border-width: 0 4rpx 4rpx 0;
+  border-radius: 0 0 3rpx;
+  transform: rotate(45deg);
+}
+
+.hero:active .season-toggle,
+.season-choice:active {
+  background-color: #e5d1c3;
+}
+
+.season-choices {
+  max-height: 54vh;
+}
+
+.season-loading {
+  padding: 44rpx 0;
+  color: #6f6b65;
+  text-align: center;
+  font-size: 28rpx;
+}
+
+.season-shade {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background: rgba(32,28,22,.36);
+  z-index: 500;
+}
+
+.season-sheet {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  padding: 0 34rpx calc(26rpx + env(safe-area-inset-bottom));
+  background: #faf9f6;
+  border-radius: 36rpx 36rpx 0 0;
+  color: #29251f;
+}
+
+.season-sheet-header,
+.season-choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.season-sheet-header {
+  height: 116rpx;
+  border-bottom: 2rpx solid #423c36;
+  font-size: 36rpx;
+  font-weight: 800;
+}
+
+.season-sheet-cancel {
+  color: #6f6b65;
+  font-size: 28rpx;
+  font-weight: 500;
+  padding: 24rpx 0 24rpx 24rpx;
+}
+
+.season-choice {
+  box-sizing: border-box;
+  height: 106rpx;
+  gap: 18rpx;
+  border-bottom: 1rpx solid #ded9d0;
+}
+
+.season-choice:last-child {
+  border: 0;
+}
+
+.season-choice-year {
+  font-size: 28rpx;
+  letter-spacing: 1rpx;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.season-choice-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 31rpx;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.season-choice-status {
+  font-size: 24rpx;
+  font-weight: 500;
+  color: #766d64;
+}
+
+.season-choice-check {
+  width: 28rpx;
+  display: flex;
+  justify-content: center;
+}
+
+.season-choice.selected,
+.season-choice.selected .season-choice-status {
+  color: #bc2328;
+}
+
+.season-choice.selected .season-choice-check::before {
+  content: "";
+  width: 13rpx;
+  height: 25rpx;
+  border: solid currentColor;
+  border-width: 0 4rpx 4rpx 0;
+  transform: translateY(-4rpx) rotate(45deg);
 }
 
 .hero-digit {
