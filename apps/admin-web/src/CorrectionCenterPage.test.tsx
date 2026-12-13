@@ -311,4 +311,29 @@ describe("CorrectionCenterPage", () => {
       changes: [expect.objectContaining({ standard_venue_id: null, venue_name: game.venue_name })],
     }));
   });
+
+  it("reads a draw target missing from the list and opens its current details", async () => {
+    const client = clientWith();
+    render(<CorrectionCenterPage
+      client={client} seasons={[season]} season={season} games={[]} initialGameId={game.id}
+      onSeasonChange={vi.fn()} onUpdated={vi.fn()} onOpenScoresheet={vi.fn()}
+    />);
+    expect(await screen.findByLabelText("比赛日期")).toHaveValue(game.date);
+    expect(client.getAdminScheduleGame).toHaveBeenCalledWith(game.id);
+    expect(screen.getByRole("button", { name: /男甲.*men-a-final/ })).toHaveClass("active");
+    expect(screen.getByText("生成影响预览")).toBeDisabled();
+  });
+
+  it("rejects a deep link when the game's period belongs to a different season", async () => {
+    const client = clientWith({
+      getAdminScheduleGame: vi.fn().mockResolvedValue({ ...game, period_id: "other-season-period" }),
+    });
+    render(<CorrectionCenterPage
+      client={client} seasons={[season]} season={season} games={[game]} initialGameId={game.id}
+      onSeasonChange={vi.fn()} onUpdated={vi.fn()} onOpenScoresheet={vi.fn()}
+    />);
+    expect(await screen.findByText(/比赛不属于当前赛季/)).toBeVisible();
+    expect(screen.queryByLabelText("比赛日期")).toBeNull();
+    expect(client.previewCompetitionCorrection).not.toHaveBeenCalled();
+  });
 });

@@ -112,6 +112,7 @@ export function CorrectionCenterPage({
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [message, setMessage] = useState("");
   const loadGeneration = useRef(0);
+  const entryHandled = useRef(false);
 
   const changedDrafts = useMemo(
     () => Object.values(drafts).filter((game) => isChanged(game, baselines[game.id])),
@@ -134,21 +135,24 @@ export function CorrectionCenterPage({
         ? 2
         : 1;
   const shownGames = useMemo(() => {
+    const entry = baselines[initialGameId];
+    const rows = entry && !games.some((game) => game.id === entry.id) ? [entry, ...games] : games;
     const needle = query.trim().toLocaleLowerCase("zh-CN");
-    if (!needle) return games;
-    return games.filter((game) =>
+    if (!needle) return rows;
+    return rows.filter((game) =>
       `${game.code} ${game.division_name} ${game.home_name} ${game.away_name}`
         .toLocaleLowerCase("zh-CN")
         .includes(needle),
     );
-  }, [games, query]);
+  }, [baselines, games, initialGameId, query]);
 
   const loadGame = async (
     gameId: string,
+    schedule = options,
     seed?: MobileAdminGame | null,
-    expectedGeneration?: number,
   ) => {
-    if (busy || refreshFailed) return;
+    if (!schedule || busy || refreshFailed) return;
+    const generation = loadGeneration.current;
     if (correction?.status === "APPLIED") setCorrection(null);
     setMessage("");
     if (drafts[gameId]) {
@@ -158,7 +162,12 @@ export function CorrectionCenterPage({
     setBusy(true);
     try {
       const fresh = await client.getAdminScheduleGame(gameId);
-      if (expectedGeneration !== undefined && expectedGeneration !== loadGeneration.current) return;
+      if (generation !== loadGeneration.current) return;
+      // Period IDs are season-specific. The options also include disabled historical periods.
+      if (!schedule.periods.some((period) => period.id === fresh.period_id)) {
+        setMessage("比赛不属于当前赛季，请重新选择。");
+        return;
+      }
       const stale = seed && seed.version !== fresh.version;
       if (stale) setMessage("比赛已更新，已加载最新赛程。原修改未带入，请重新核对。");
       const draft = seed && !stale ? { ...fresh, ...editableSnapshot(seed) } : fresh;
@@ -166,9 +175,11 @@ export function CorrectionCenterPage({
       setBaselines((current) => ({ ...current, [gameId]: fresh }));
       setSelectedId(gameId);
     } catch (caught) {
-      setMessage(caught instanceof Error ? caught.message : "无法读取比赛。");
+      if (generation === loadGeneration.current) {
+        setMessage(caught instanceof Error ? caught.message : "无法读取比赛。");
+      }
     } finally {
-      setBusy(false);
+      if (generation === loadGeneration.current) setBusy(false);
     }
   };
 
@@ -194,9 +205,10 @@ export function CorrectionCenterPage({
       if (generation !== loadGeneration.current) return;
       setOptions(nextOptions);
       setHistory(nextHistory);
-      if (initialGameId && games.some((game) => game.id === initialGameId)) {
+      if (initialGameId && !entryHandled.current) {
+        entryHandled.current = true;
         const seed = initialDraft?.id === initialGameId ? initialDraft : null;
-        void loadGame(initialGameId, seed, generation);
+        void loadGame(initialGameId, nextOptions, seed);
       }
     }).catch((caught: unknown) => {
       if (generation === loadGeneration.current) {
@@ -411,7 +423,7 @@ export function CorrectionCenterPage({
           <label className="correction-search">查找比赛<input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="代码、组别或球队" /></label>
           <div className="correction-game-list">
             {shownGames.map((game) => (
-              <button key={game.id} type="button" disabled={busy || refreshFailed || (locked && !drafts[game.id])} className={selectedId === game.id ? "active" : ""} onClick={() => void loadGame(game.id)}>
+              <button key={game.id} type="button" disabled={!options || busy || refreshFailed || (locked && !drafts[game.id])} className={selectedId === game.id ? "active" : ""} onClick={() => void loadGame(game.id)}>
                 <strong>{game.division_name} · {game.code}</strong>
                 <span>{game.home_name} — {game.away_name}</span>
                 <small>{game.date} · {game.start_time} · {game.status}</small>
