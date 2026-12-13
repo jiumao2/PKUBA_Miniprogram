@@ -266,6 +266,18 @@ PREPARED → INCIDENT_CAPTURED → DATA_RESTORED → RUNTIME_RESTORED
 确认审计 durable 后才能移除 marker/maintenance。恢复中再次掉电可重放同一备份。任何写、
 reload、probe 或 cleanup 失败都保持零 writer 和可诊断事务。
 
+## 协会公邮切换（0053）
+
+- 切换前核对队列，暂停邮件投递并确认没有在途发送。两小时回切期内两槽均保持
+  `PKUBA_ENABLE_EMAIL_PROFILE=0`，检查启动、恢复和回切所用配置，以及两槽实际运行的
+  worker。暂停期间 `PKUBA_REQUIRED_WORKERS` 仅移除 `outbox`，其余必需项不变。
+- 0053 允许两个协会地址共存，历史邮件保留原收件人。业务仍可入队。旧 worker 不区分新旧地址，
+  在回切期间也不得启动。回切只切应用，保留 0053，已有新地址记录时不要反向迁移。
+- 确认回切窗口已结束、旧版退出后，按生产配置示例使用 `smtp.126.com` 的 SSL 465 端口，
+  超时 15 秒，关闭 STARTTLS。仅在服务器私有环境中设置授权码。核对发件人与登录账号为
+  `pkubaoutward@126.com`。取得生产邮件授权后启用新版 worker，恢复 `outbox` 心跳检查，
+  核查 readiness、投递结果和失败告警。未完成的旧地址邮件不补发、不标记为成功。
+
 ## Readiness 与公开探针
 
 - `/api/v1/health/live`：仅进程存活。

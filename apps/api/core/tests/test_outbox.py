@@ -1,4 +1,5 @@
 import pytest
+from django.utils import timezone
 
 from core.management.commands.process_outbox import Command
 from core.models import Account, EmailOutbox, InboxItem, RescheduleRequest
@@ -9,7 +10,7 @@ from core.tests.test_rescheduling import valid_submission_time
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-PUBLIC_MAILBOX = "pkubaoutward@163.com"
+PUBLIC_MAILBOX = "pkubaoutward@126.com"
 
 
 def _message(**overrides):
@@ -136,3 +137,27 @@ def test_delivery_failure_does_not_roll_back_reschedule_business(monkeypatch):
     message = EmailOutbox.objects.get(object_id=request.id)
     assert message.status == EmailOutbox.Status.PENDING
     assert message.attempts == 1
+
+
+@pytest.mark.parametrize("status", [EmailOutbox.Status.PENDING, EmailOutbox.Status.SENDING])
+def test_old_recipient_is_never_claimed_or_recovered(status, monkeypatch):
+    from datetime import timedelta
+
+    legacy = _message(recipient="pkubaoutward@163.com", status=status)
+    EmailOutbox.objects.filter(id=legacy.id).update(updated_at=timezone.now() - timedelta(hours=1))
+    new = enqueue_public_mail(
+        event_key="test:new", subject="新任务", body="测试", object_type="Game", object_id=None,
+    )
+    assert new.recipient == PUBLIC_MAILBOX
+    sent = []
+    monkeypatch.setattr(
+        "core.management.commands.process_outbox.send_mail",
+        lambda **kwargs: sent.append(kwargs["recipient_list"]) or 1,
+    )
+    assert Command().process_one()
+    assert not Command().process_one()
+    assert sent == [[PUBLIC_MAILBOX]]
+    legacy.refresh_from_db()
+    assert legacy.status == status
+    assert legacy.attempts == 0
+    assert legacy.sent_at is None

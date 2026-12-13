@@ -19,7 +19,7 @@ from core.tests.test_rescheduling import assign_group_teams, valid_submission_ti
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
-    pytest.mark.usefixtures("restore_migration_leaf_nodes"),
+    pytest.mark.usefixtures("restore_migration_leaf_nodes", "legacy_outbox_recipient"),
 ]
 
 MIGRATE_FROM = ("core", "0038_validate_season_scope_foreign_keys")
