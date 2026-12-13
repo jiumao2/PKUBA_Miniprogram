@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   consumeScheduleFocusIntent: vi.fn(),
   show: () => {},
   scrollerRender: vi.fn(),
+  getBrackets: vi.fn(),
 }));
 
 vi.mock("@tarojs/taro", async () => {
@@ -19,12 +20,12 @@ vi.mock("@tarojs/components", () => ({
   Text: ({ children, ...props }: any) => <span {...props}>{children}</span>,
   View: ({ children, ...props }: any) => <div {...props}>{children}</div>,
 }));
-vi.mock("../../api", () => ({ api: { getBrackets: vi.fn() } }));
-vi.mock("../../components/bracket-view", () => ({ BracketView: () => null }));
+vi.mock("../../api", () => ({ api: { getBrackets: state.getBrackets } }));
+vi.mock("../../components/bracket-view", () => ({ BracketView: ({ data }: any) => <div>{data.season_id}</div> }));
 vi.mock("../../components/schedule-day-scroller", () => ({
-  ScheduleDayScroller: ({ focusIntent, refreshKey }: any) => {
+  ScheduleDayScroller: ({ focusIntent, refreshKey, seasonId }: any) => {
     state.scrollerRender(refreshKey);
-    return <div data-testid="schedule-focus">{focusIntent?.date ?? "today"}</div>;
+    return <div data-testid="schedule-focus" data-season={seasonId}>{focusIntent?.date ?? "today"}</div>;
   },
 }));
 vi.mock("../../navigation", () => ({
@@ -35,13 +36,35 @@ vi.mock("../../sharing", () => ({ usePublicPageShare: vi.fn() }));
 vi.mock("../../tabbar", () => ({ syncTabBar: vi.fn() }));
 
 import SchedulePage from "./index";
+import { rememberSeason } from "../../publicSeason";
 
 afterEach(() => {
   cleanup();
+  rememberSeason(undefined);
   vi.clearAllMocks();
 });
 
 describe("SchedulePage calendar handoff", () => {
+  it("discards the previous focus and ignores late brackets when the season changes", async () => {
+    let finish!: (response: object) => void;
+    state.getBrackets.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
+      .mockResolvedValueOnce({ season_id: "previous" });
+    state.consumeScheduleFocusIntent.mockReturnValueOnce({ date: "2026-11-11", id: 1 }).mockReturnValue(null);
+    rememberSeason({ id: "live", year: 2026, name: "新生杯", status: "PUBLISHED" });
+    render(<SchedulePage />);
+    act(() => state.show());
+    fireEvent.click(screen.getByText("淘汰赛"));
+    expect(state.getBrackets).toHaveBeenCalledWith("live");
+    rememberSeason({ id: "previous", year: 2026, name: "北大杯", status: "ARCHIVED" }, "previous");
+    act(() => state.show());
+    await screen.findByText("previous");
+    await act(async () => finish({ season_id: "live" }));
+    expect(screen.queryByText("live")).toBeNull();
+    fireEvent.click(screen.getByText("赛程赛果"));
+    expect(screen.getByTestId("schedule-focus")).toHaveAttribute("data-season", "previous");
+    expect(screen.queryByText("2026-11-11")).toBeNull();
+  });
+
   it("consumes the home-calendar focus once when the tab becomes visible", async () => {
     state.consumeScheduleFocusIntent.mockReturnValue({ date: "2026-04-18", id: 9 });
 

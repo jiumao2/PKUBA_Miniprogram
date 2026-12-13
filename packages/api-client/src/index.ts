@@ -27,6 +27,7 @@ export function formatOfficialScore(
 
 export type Division = components["schemas"]["DivisionOut"];
 export type Season = components["schemas"]["SeasonOut"];
+export type PublicSeason = components["schemas"]["PublicSeasonSummaryOut"];
 export type Game = components["schemas"]["GameOut"];
 export type ScheduleDays = components["schemas"]["ScheduleDaysOut"];
 export type ScheduleDay = components["schemas"]["ScheduleDayOut"];
@@ -702,21 +703,28 @@ export function createPkubaClient(baseUrl = "", request: RequestAdapter = browse
     throw new ApiError("分页数据超过客户端安全上限", 500, "PAGINATION_LIMIT_EXCEEDED");
   };
 
+  const seasonQuery = (id?: string) => id ? `?season_id=${encodeURIComponent(id)}` : "";
+
   return {
-    getCurrentSeason: () => send<Season>("/api/v1/public/season"),
-    getHomeDashboard: () => send<HomeDashboard>("/api/v1/public/home"),
-    getStandings: () => send<Standings>("/api/v1/public/standings"),
-    getBrackets: () => send<Brackets>("/api/v1/public/brackets"),
+    getPublicSeasons: () => collectPages<PublicSeason>("/api/v1/public/seasons"),
+    getCurrentSeason: (browse?: { seasonId?: string }) =>
+      send<Season>(`/api/v1/public/season${browse ? seasonQuery(browse.seasonId) || "?browse=true" : ""}`),
+    getHomeDashboard: (id?: string) => send<HomeDashboard>(`/api/v1/public/home${seasonQuery(id)}`),
+    getStandings: (id?: string) => send<Standings>(`/api/v1/public/standings${seasonQuery(id)}`),
+    getBrackets: (id?: string) => send<Brackets>(`/api/v1/public/brackets${seasonQuery(id)}`),
     getGames: (query = "") => collectPages<Game>("/api/v1/public/games", query),
     getGame: (gameId: string) => send<Game>(`/api/v1/public/games/${gameId}`),
     getGameDetail: (gameId: string) =>
       send<PublicGameDetail>(`/api/v1/public/games/${gameId}/detail`),
     getScheduleDays: (query = "") =>
       send<ScheduleDays>(`/api/v1/public/schedule-days${query}`),
-    getPublicScoresheetStats: (gameId?: string) =>
-      send<PublicScoresheetStat[]>(
-        `/api/v1/public/scoresheet-stats${gameId ? `?game_id=${encodeURIComponent(gameId)}` : ""}`,
-      ),
+    getPublicScoresheetStats: (gameId?: string, seasonId?: string) => {
+      const query = new URLSearchParams();
+      if (gameId) query.set("game_id", gameId);
+      if (seasonId) query.set("season_id", seasonId);
+      const params = query.toString();
+      return send<PublicScoresheetStat[]>(`/api/v1/public/scoresheet-stats${params ? "?" + params : ""}`);
+    },
     getTeamLeaderboard: (query = "") =>
       send<LeaderboardPage<TeamLeaderboardItem>>(
         `/api/v1/public/leaderboards/teams${query}`,

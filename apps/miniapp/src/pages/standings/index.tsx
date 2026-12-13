@@ -1,6 +1,6 @@
 import { ScrollView, Text, View } from "@tarojs/components";
 import { useDidShow } from "@tarojs/taro";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type {
   DivisionStandings,
   GroupStandings,
@@ -10,11 +10,13 @@ import type {
 } from "@pkuba/api-client";
 
 import { api } from "../../api";
+import { viewingSeason } from "../../publicSeason";
 import { usePublicPageShare } from "../../sharing";
 import { syncTabBar } from "../../tabbar";
 import "./index.css";
 
 export default function StandingsPage() {
+  const requestId = useRef(0);
   const [data, setData] = useState<Standings | null>(null);
   const [divisionId, setDivisionId] = useState("");
   const [groupId, setGroupId] = useState("");
@@ -28,8 +30,12 @@ export default function StandingsPage() {
   useDidShow(() => {
     syncTabBar(2);
     setMessage("正在计算排名…");
-    api.getStandings()
+    const id = ++requestId.current;
+    const seasonId = viewingSeason()?.id;
+    if (data && data.season_id !== seasonId) setData(null);
+    api.getStandings(seasonId)
       .then((result) => {
+        if (id !== requestId.current || seasonId !== viewingSeason()?.id) return;
         setData(result);
         const firstDivision = result.divisions[0];
         setDivisionId((current) =>
@@ -48,6 +54,7 @@ export default function StandingsPage() {
         setMessage(result.divisions.length ? "" : "当前赛季尚无分组排名。");
       })
       .catch((reason: unknown) => {
+        if (id !== requestId.current || seasonId !== viewingSeason()?.id) return;
         setMessage(reason instanceof Error ? reason.message : "排名读取失败");
       });
   });

@@ -12,11 +12,13 @@ import {
   type ScheduleFocusIntent,
 } from "../../navigation";
 import { gameDetailRoute } from "../../routes";
+import { viewingSeason } from "../../publicSeason";
 import { usePublicPageShare } from "../../sharing";
 import { syncTabBar } from "../../tabbar";
 import "./index.css";
 
 export default function SchedulePage() {
+  const [seasonId, setSeasonId] = useState(viewingSeason()?.id);
   const [brackets, setBrackets] = useState<Brackets | null>(null);
   const [view, setView] = useState<"schedule" | "bracket">("schedule");
   const [scheduleRefreshKey, setScheduleRefreshKey] = useState(0);
@@ -31,34 +33,46 @@ export default function SchedulePage() {
     path: "/pages/schedule/index",
   });
 
-  const loadBrackets = async () => {
+  const loadBrackets = async (targetId = seasonId) => {
     if (bracketBusyRef.current) return;
     bracketBusyRef.current = true;
     const loadId = ++bracketLoadIdRef.current;
     setBracketLoading(true);
     setBracketMessage("");
     try {
-      const result = await api.getBrackets();
+      const result = await api.getBrackets(targetId);
       if (loadId === bracketLoadIdRef.current) setBrackets(result);
     } catch (reason: unknown) {
       if (loadId === bracketLoadIdRef.current) {
         setBracketMessage(reason instanceof Error ? reason.message : "淘汰赛读取失败");
       }
     } finally {
-      if (loadId === bracketLoadIdRef.current) setBracketLoading(false);
-      bracketBusyRef.current = false;
+      if (loadId === bracketLoadIdRef.current) {
+        setBracketLoading(false);
+        bracketBusyRef.current = false;
+      }
     }
   };
 
   useDidShow(() => {
     syncTabBar(1);
+    const next = viewingSeason()?.id;
+    if (next !== seasonId) {
+      setSeasonId(next);
+      setScheduleFocus(null);
+      setBrackets(null);
+      setBracketMessage("");
+      setBracketLoading(false);
+      bracketLoadIdRef.current += 1;
+      bracketBusyRef.current = false;
+    }
     const focusIntent = consumeScheduleFocusIntent();
     if (focusIntent) {
       setView("schedule");
       setScheduleFocus(focusIntent);
       setScheduleRefreshKey((value) => value + 1);
     } else if (view === "schedule") setScheduleRefreshKey((value) => value + 1);
-    else void loadBrackets();
+    else void loadBrackets(next);
   });
 
   const selectView = (next: "schedule" | "bracket") => {
@@ -88,6 +102,8 @@ export default function SchedulePage() {
       </View>
       {view === "schedule" && scheduleRefreshKey > 0 && (
         <ScheduleDayScroller
+          key={seasonId ?? "default"}
+          seasonId={seasonId}
           focusIntent={scheduleFocus}
           refreshKey={scheduleRefreshKey}
           onGameClick={(game) => void navigateToOnce(gameDetailRoute(game.id))}

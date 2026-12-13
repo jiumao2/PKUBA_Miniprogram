@@ -695,6 +695,35 @@ def test_plain_account_cannot_view_game_media():
     assert response.status_code == 403
 
 
+def test_archived_detail_only_exposes_online_group_photos_and_no_private_access(tmp_path):
+    setup = reschedule_setup()
+    game = setup["games"][0]
+    token = issue_session(setup["admin"])
+    client = Client()
+    path = f"/api/v1/public/games/{game.id}/detail"
+    with override_settings(MEDIA_ROOT=tmp_path):
+        for kind in (GameMediaAsset.Kind.GAME_PHOTO, GameMediaAsset.Kind.GROUP_PHOTO):
+            response = upload(
+                client, game.id, token, kind=kind, confirmed=False,
+                file=image_file(f"{kind}.jpg", (900, 700)),
+            )
+            assert response.status_code == 201
+        Season.objects.filter(pk=game.season_id).update(status=Season.Status.ARCHIVED)
+        detail = client.get(path).json()
+        assert len(detail["group_photos"]) == 1
+        photo = detail["group_photos"][0]
+        assert photo["id"] == response.json()["id"]
+        assert client.get(photo["content_url"]).status_code == 200
+        assert client.get(
+            f"/api/v1/game-media/games/{game.id}", HTTP_AUTHORIZATION=f"Bearer {token}"
+        ).status_code == 404
+        GameMediaAsset.objects.filter(pk=photo["id"]).update(
+            storage_status=GameMediaAsset.StorageStatus.PURGED
+        )
+        assert client.get(photo["content_url"]).status_code == 410
+        assert client.get(path).json() == {**detail, "group_photos": []}
+
+
 def test_purged_media_is_serialized_without_content_url_and_returns_410(tmp_path):
     setup = reschedule_setup()
     game = setup["games"][0]

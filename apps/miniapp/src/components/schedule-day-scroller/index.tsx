@@ -14,12 +14,14 @@ import {
 import "./index.css";
 
 export function ScheduleDayScroller({
+  seasonId,
   divisionId = "",
   focusIntent = null,
   refreshKey,
   mode = "public",
   onGameClick,
 }: {
+  seasonId?: string;
   divisionId?: string;
   focusIntent?: ScheduleFocusIntent | null;
   refreshKey: number;
@@ -56,13 +58,14 @@ export function ScheduleDayScroller({
   }
 
   function applyMetadata(result: ScheduleDays) {
-    setTodayDate(result.today);
+    setTodayDate(result.archived ? "" : result.today);
     setHasPrevious(result.has_previous);
     setHasNext(result.has_next);
   }
 
   function queryFor(direction: "initial" | "before" | "after" | "range", params = "") {
     const query = new URLSearchParams({ direction, day_count: "5" });
+    if (seasonId) query.set("season_id", seasonId);
     if (divisionId) query.set("division_id", divisionId);
     if (params) {
       const supplied = new URLSearchParams(params);

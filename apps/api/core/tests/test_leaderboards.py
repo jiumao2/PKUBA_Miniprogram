@@ -99,7 +99,7 @@ def _publication(
         publication_number=scoresheet.publications.count() + 1,
         source_asset=asset,
         draft_version=1,
-        snapshot={},
+        snapshot={"final_score": {"team_a": game.home_score, "team_b": game.away_score}},
         validation_report={},
         published_by=actor,
     )
@@ -198,6 +198,38 @@ def test_player_leaderboard_counts_only_current_publication():
     )
     assert games_response.status_code == 200
     assert games_response.json()["items"][0]["publication_id"] == str(current.id)
+
+
+def test_archived_statistics_remain_scoped_and_share_links_keep_the_original_game():
+    archived, division, teams, games = _setup()
+    game = games[0]
+    actor = Account.objects.create_user(username="historical", role=Account.Role.SUPERADMIN)
+    player = RosterPlayer.objects.create(team=teams[0], name="测试队员")
+    _publication(game, actor, player, current=False, points=99)
+    current = _publication(game, actor, player, points=12)
+    Season.objects.filter(pk=archived.id).update(status=Season.Status.ARCHIVED)
+    active, _, _, _ = _setup()
+    client = Client()
+    prefix = "/api/v1/public/"
+    selected = {"season_id": archived.id, "division_id": division.id}
+    assert client.get(prefix + "leaderboards/players").json()["items"] == []
+    assert client.get(prefix + "scoresheet-stats").json() == []
+    teams_page = client.get(prefix + "leaderboards/teams", selected).json()
+    assert teams_page["season_id"] == str(archived.id)
+    results = {row["team_id"]: row["wins"] for row in teams_page["items"]}
+    assert results == {str(teams[0].id): 2, str(teams[1].id): 0, str(teams[2].id): 0}
+    players = client.get(prefix + "leaderboards/players", selected).json()["items"]
+    assert [(p["player_id"], p["total_points"]) for p in players] == [(str(player.id), 12)]
+    summaries = client.get(prefix + "scoresheet-games", selected).json()
+    assert [g["game_id"] for g in summaries["items"]] == [str(game.id)]
+    stats_url = prefix + "scoresheet-stats"
+    assert client.get(stats_url, {"game_id": game.id, "season_id": active.id}).json() == []
+    stats = client.get(stats_url, {"game_id": game.id}).json()
+    assert stats == client.get(stats_url, {"season_id": archived.id}).json()
+    assert len(stats) == 1 and stats[0]["publication_id"] == str(current.id)
+    assert stats[0]["player_stats"][0]["points"] == 12
+    assert client.get(prefix + f"games/{game.id}/detail").json()["stats"] == stats[0]
+    assert client.get(prefix + f"games/{game.id}").json()["home_score"] == 80
 
 
 def test_player_leaderboard_uses_stable_identity_across_different_game_numbers():

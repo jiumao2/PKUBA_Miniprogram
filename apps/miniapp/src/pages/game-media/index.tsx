@@ -107,6 +107,14 @@ export default function GameDetailPage() {
       if (requestVersion !== requestVersionRef.current) return;
       setDetail(result);
       setPublicLoading(false);
+      if (result.season?.status === "ARCHIVED") {
+        setCollection(null);
+        setMe(null);
+        setPrivateLoading(false);
+        setPrivateError("");
+        setRetryBatch(null);
+        return;
+      }
       await loadPrivate(requestVersion);
     } catch (reason: unknown) {
       if (requestVersion === requestVersionRef.current) {
