@@ -20,7 +20,9 @@ from core.models import (
     Period,
     PeriodCapacity,
     Season,
+    SlotReservation,
     Team,
+    Venue,
 )
 from core.services.competition_corrections import (
     CompetitionCorrectionError,
@@ -223,7 +225,7 @@ def test_completed_score_correction_appends_revision_and_failure_rolls_back_atom
     _, correction = _freeze(actor, season, changes)
 
     with patch(
-        "core.services.competition_corrections._update_reservation",
+        "core.services.competition_corrections.sync_venue_reservation",
         side_effect=IntegrityError("forced rollback"),
     ), pytest.raises(CompetitionCorrectionError) as failed:
         apply_correction(
@@ -437,3 +439,87 @@ def test_formal_result_revision_is_immutable():
         revision.save()
     with pytest.raises(Exception, match="不能删除"):
         revision.delete()
+
+
+@pytest.mark.parametrize("direct", [True, False])
+@pytest.mark.parametrize("active", [True, False])
+def test_score_only_edit_keeps_original_venue_after_rename_or_disable(direct, active):
+    season, division, period, teams, actor, _ = _setup()
+    game = _game(
+        season=season, division=division, period=period, actor=actor, code="VENUE",
+        home_team=teams[0], away_team=teams[1],
+    )
+    venue = Venue.objects.create(season=season, name="新场地名", active=active)
+    allocation = SlotReservation.objects.create(
+        season=season, period=period, date=game.date, venue=venue,
+        venue_name=game.venue_name, converted_game=game, status=SlotReservation.Status.CONVERTED,
+    )
+    original = game.venue_name
+    change = _change(
+        game, standard_venue_id=str(venue.id), home_score=35, away_score=41,
+        status=Game.Status.COMPLETED,
+    )
+    if direct:
+        client = Client()
+        client.force_login(actor)
+        response = client.put(
+            f"/api/v1/admin/schedule/games/{game.id}",
+            data=json.dumps({**change, "confirmed": True}), content_type="application/json",
+        )
+        assert response.status_code == 200, response.content
+    else:
+        preview, correction = _freeze(actor, season, [change])
+        assert preview["after"][0]["venue_name"] == original
+        apply_correction(
+            actor=actor, correction_id=correction.id, expected_version=correction.version,
+            impact_hash=correction.impact_hash, confirmed=True,
+        )
+    game.refresh_from_db()
+    allocation.refresh_from_db()
+    assert (game.venue_name, game.home_score) == (original, 35)
+    assert allocation.status == SlotReservation.Status.CONVERTED
+    assert (allocation.venue_id, allocation.venue_name) == (venue.id, original)
+
+
+def test_new_standard_venue_must_be_active_and_in_same_season():
+    season, division, period, _, actor, _ = _setup()
+    game = _game(season=season, division=division, period=period, actor=actor, code="OTHER")
+    venue = Venue.objects.create(season=season, name=game.venue_name, active=False)
+    other = Season.objects.create(
+        name="其他赛季", competition_type=season.competition_type, year=season.year,
+        starts_on=season.starts_on, ends_on=season.ends_on, status=Season.Status.SETUP,
+    )
+    foreign = Venue.objects.create(season=other, name="跨赛季场地")
+    for venue_id in [venue.id, foreign.id]:
+        preview = preview_correction(
+            actor=actor, season_id=season.id, expected_season_version=season.version,
+            changes=[_change(game, standard_venue_id=str(venue_id))], reason="场地测试",
+        )
+        assert "SCHEDULE_OPTION_INVALID" in {item["code"] for item in preview["blockers"]}
+    assert not game.converted_reservations.exists()
+
+
+def test_imported_name_only_game_keeps_null_link_until_explicit_venue_change():
+    season, division, period, teams, actor, _ = _setup()
+    game = _game(
+        season=season, division=division, period=period, actor=actor, code="MANUAL",
+        home_team=teams[0], away_team=teams[1],
+    )
+    Venue.objects.create(season=season, name=game.venue_name)
+    other = Venue.objects.create(season=season, name="其他标准场地")
+    for venue, name in [(None, game.venue_name), (other, other.name), (None, "自定义场地")]:
+        change = _change(
+            game, standard_venue_id=str(venue.id) if venue else None, venue_name=name,
+            home_score=35, away_score=41, status=Game.Status.COMPLETED,
+        )
+        _, correction = _freeze(actor, season, [change])
+        apply_correction(
+            actor=actor, correction_id=correction.id, expected_version=correction.version,
+            impact_hash=correction.impact_hash, confirmed=True,
+        )
+        game.refresh_from_db()
+        season.refresh_from_db()
+        assert game.venue_name == name
+        links = game.converted_reservations.filter(status=SlotReservation.Status.CONVERTED)
+        assert list(links.values_list("venue_id", flat=True)) == ([venue.id] if venue else [])
+    assert game.converted_reservations.get().status == SlotReservation.Status.RELEASED

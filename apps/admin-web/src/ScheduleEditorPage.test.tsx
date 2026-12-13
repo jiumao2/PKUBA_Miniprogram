@@ -175,4 +175,37 @@ describe("ScheduleEditorPage colors", () => {
       expect.objectContaining({ id: baseGame.id, date: "2026-03-22" }),
     );
   });
+
+  it("switches venue modes in place and hands off only the selected venue", async () => {
+    const onOpenCorrection = vi.fn();
+    const imported = { ...baseGame, standard_venue_id: null };
+    const client = {
+      getAdminScheduleOptions: vi.fn().mockResolvedValue({
+        periods: [], teams: [], venues: [{ id: "venue-1", name: "五四东一" }, { id: "venue-2", name: "五四东二" }],
+      }),
+      getAdminScheduleGame: vi.fn().mockResolvedValue(imported),
+    };
+    render(<ScheduleEditorPage client={client as never} games={[imported]} seasons={[season]}
+      season={season} onSeasonChange={vi.fn()} onOpenCorrection={onOpenCorrection} />);
+    await userEvent.click(screen.getByRole("button", { name: /男甲.*甲队.*乙队/ }));
+    const venue = await screen.findByRole("combobox", { name: "比赛场地" });
+    expect(venue).toHaveValue("venue-1");
+    const submit = screen.getByRole("button", { name: "在纠错中心预览影响" });
+    expect(submit).toBeDisabled();
+    await userEvent.selectOptions(venue, "其他场地 · 手动填写");
+    const input = screen.getByRole("textbox", { name: "比赛场地" });
+    expect(input).toHaveValue("");
+    expect(screen.queryByRole("combobox", { name: "比赛场地" })).toBeNull();
+    await userEvent.type(input, "临时场地");
+    await userEvent.click(submit);
+    expect(onOpenCorrection).toHaveBeenCalledWith(expect.objectContaining({
+      standard_venue_id: null, venue_name: "临时场地",
+    }));
+    await userEvent.click(screen.getByText("改选标准场地"));
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "比赛场地" }), "venue-2");
+    await userEvent.click(submit);
+    expect(onOpenCorrection).toHaveBeenLastCalledWith(expect.objectContaining({
+      standard_venue_id: "venue-2", venue_name: "五四东二",
+    }));
+  });
 });

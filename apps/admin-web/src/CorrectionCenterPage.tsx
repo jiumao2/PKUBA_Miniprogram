@@ -11,6 +11,7 @@ import type {
 } from "@pkuba/api-client";
 
 import { confirmAdminNavigation, useAdminDirtySource } from "./dirtyGuard";
+import { GameVenueField } from "./GameVenueField";
 import { formatAdminSeasonLabel } from "./seasonLabel";
 import "./correction-center.css";
 
@@ -108,8 +109,10 @@ export function CorrectionCenterPage({
   const [history, setHistory] = useState<CompetitionCorrection[]>([]);
   const [acknowledged, setAcknowledged] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const [message, setMessage] = useState("");
   const loadGeneration = useRef(0);
+  const entryHandled = useRef(false);
 
   const changedDrafts = useMemo(
     () => Object.values(drafts).filter((game) => isChanged(game, baselines[game.id])),
@@ -122,7 +125,7 @@ export function CorrectionCenterPage({
   useAdminDirtySource(`correction-center:${season.id}`, dirty && !correction);
 
   const selected = drafts[selectedId] ?? null;
-  const locked = Boolean(correction);
+  const locked = correction?.status === "READY" || correction?.status === "AWAITING_SCORESHEET";
   const scoresheetGameId = correction ? republishGameId(correction) : null;
   const activeFlowStep = correction?.status === "APPLIED"
     ? 4
@@ -132,20 +135,25 @@ export function CorrectionCenterPage({
         ? 2
         : 1;
   const shownGames = useMemo(() => {
+    const entry = baselines[initialGameId];
+    const rows = entry && !games.some((game) => game.id === entry.id) ? [entry, ...games] : games;
     const needle = query.trim().toLocaleLowerCase("zh-CN");
-    if (!needle) return games;
-    return games.filter((game) =>
+    if (!needle) return rows;
+    return rows.filter((game) =>
       `${game.code} ${game.division_name} ${game.home_name} ${game.away_name}`
         .toLocaleLowerCase("zh-CN")
         .includes(needle),
     );
-  }, [games, query]);
+  }, [baselines, games, initialGameId, query]);
 
   const loadGame = async (
     gameId: string,
+    schedule = options,
     seed?: MobileAdminGame | null,
-    expectedGeneration?: number,
   ) => {
+    if (!schedule || busy || refreshFailed) return;
+    const generation = loadGeneration.current;
+    if (correction?.status === "APPLIED") setCorrection(null);
     setMessage("");
     if (drafts[gameId]) {
       setSelectedId(gameId);
@@ -154,23 +162,31 @@ export function CorrectionCenterPage({
     setBusy(true);
     try {
       const fresh = await client.getAdminScheduleGame(gameId);
-      const draft = seed?.id === gameId
-        ? { ...fresh, ...seed, id: fresh.id, version: fresh.version }
-        : fresh;
-      if (expectedGeneration !== undefined && expectedGeneration !== loadGeneration.current) return;
+      if (generation !== loadGeneration.current) return;
+      // Period IDs are season-specific. The options also include disabled historical periods.
+      if (!schedule.periods.some((period) => period.id === fresh.period_id)) {
+        setMessage("比赛不属于当前赛季，请重新选择。");
+        return;
+      }
+      const stale = seed && seed.version !== fresh.version;
+      if (stale) setMessage("比赛已更新，已加载最新赛程。原修改未带入，请重新核对。");
+      const draft = seed && !stale ? { ...fresh, ...editableSnapshot(seed) } : fresh;
       setDrafts((current) => ({ ...current, [gameId]: draft }));
       setBaselines((current) => ({ ...current, [gameId]: fresh }));
       setSelectedId(gameId);
     } catch (caught) {
-      setMessage(caught instanceof Error ? caught.message : "无法读取比赛。");
+      if (generation === loadGeneration.current) {
+        setMessage(caught instanceof Error ? caught.message : "无法读取比赛。");
+      }
     } finally {
-      setBusy(false);
+      if (generation === loadGeneration.current) setBusy(false);
     }
   };
 
   useEffect(() => {
     const generation = ++loadGeneration.current;
     setOptions(null);
+    setRefreshFailed(false);
     setDrafts({});
     setBaselines({});
     setSelectedId("");
@@ -189,10 +205,11 @@ export function CorrectionCenterPage({
       if (generation !== loadGeneration.current) return;
       setOptions(nextOptions);
       setHistory(nextHistory);
-      const target = initialDraft?.id === initialGameId
-        ? initialDraft
-        : games.find((game) => game.id === initialGameId) ?? null;
-      if (target) void loadGame(target.id, target, generation);
+      if (initialGameId && !entryHandled.current) {
+        entryHandled.current = true;
+        const seed = initialDraft?.id === initialGameId ? initialDraft : null;
+        void loadGame(initialGameId, nextOptions, seed);
+      }
     }).catch((caught: unknown) => {
       if (generation === loadGeneration.current) {
         setMessage(caught instanceof Error ? caught.message : "无法读取纠错中心数据。");
@@ -282,6 +299,21 @@ export function CorrectionCenterPage({
     }
   };
 
+  const refreshAfterApply = async () => {
+    setBusy(true);
+    setMessage("纠错已应用，正在刷新比赛列表…");
+    try {
+      await onUpdated();
+      setRefreshFailed(false);
+      setMessage("纠错已应用，可继续选择比赛。");
+    } catch {
+      setRefreshFailed(true);
+      setMessage("纠错已应用，比赛列表刷新失败。请重新加载，无需再次应用。");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const apply = async () => {
     if (!correction || correction.status !== "READY") return;
     if (!window.confirm("确认现在原子应用这笔纠错？公开赛程、赛果与审计将同时切换。")) return;
@@ -295,10 +327,17 @@ export function CorrectionCenterPage({
       );
       setCorrection(applied);
       setHistory((current) => [applied, ...current.filter((item) => item.id !== applied.id)]);
-      setMessage("纠错已原子应用，公开数据和正式赛果版本已同步。");
       setDrafts({});
       setBaselines({});
-      await onUpdated();
+      setSelectedId("");
+      setCancelRequests({});
+      setOverrideRules({});
+      setReason("");
+      setPreview(null);
+      setPreviewStale(false);
+      setResolutions({});
+      setAcknowledged(false);
+      await refreshAfterApply();
     } catch (caught) {
       setMessage(caught instanceof Error ? caught.message : "应用纠错失败。");
     } finally {
@@ -341,7 +380,7 @@ export function CorrectionCenterPage({
         </div>
         <label>
           操作赛季
-          <select value={season.id} onChange={(event) => {
+          <select disabled={busy} value={season.id} onChange={(event) => {
             const nextId = event.target.value;
             void confirmAdminNavigation().then((confirmed) => {
               if (confirmed) onSeasonChange(nextId);
@@ -369,12 +408,22 @@ export function CorrectionCenterPage({
         })}
       </div>
 
+      {message && (
+        <div className="operation-message" role={refreshFailed ? "alert" : "status"}>
+          {message}
+          {refreshFailed && (
+            <button className="secondary-action" type="button" disabled={busy} onClick={() => void refreshAfterApply()}>
+              重新加载
+            </button>
+          )}
+        </div>
+      )}
       <div className="correction-layout">
         <aside className="correction-browser">
           <label className="correction-search">查找比赛<input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="代码、组别或球队" /></label>
           <div className="correction-game-list">
             {shownGames.map((game) => (
-              <button key={game.id} type="button" disabled={locked && !drafts[game.id]} className={selectedId === game.id ? "active" : ""} onClick={() => void loadGame(game.id)}>
+              <button key={game.id} type="button" disabled={!options || busy || refreshFailed || (locked && !drafts[game.id])} className={selectedId === game.id ? "active" : ""} onClick={() => void loadGame(game.id)}>
                 <strong>{game.division_name} · {game.code}</strong>
                 <span>{game.home_name} — {game.away_name}</span>
                 <small>{game.date} · {game.start_time} · {game.status}</small>
@@ -387,7 +436,7 @@ export function CorrectionCenterPage({
           {!selected || !options ? (
             <div className="operation-empty"><h2>选择一场比赛</h2><p>可将多场比赛放入同一纠错批次，以支持原子交换和下游同步。</p></div>
           ) : (
-            <fieldset className="correction-editor-fields" disabled={locked}>
+            <fieldset className="correction-editor-fields" disabled={locked || busy}>
               <div className="correction-editor-heading">
                 <div><p>{selected.division_name} · {selected.stage}</p><h3>{selected.home_name} — {selected.away_name}</h3></div>
                 <button type="button" className="text-action destructive" onClick={() => removeDraft(selected.id)}>移出批次</button>
@@ -401,8 +450,8 @@ export function CorrectionCenterPage({
                 <label>比赛日期<input type="date" value={selected.date} onChange={(event) => mutateSelected({ date: event.target.value })} /></label>
                 <label>容量时段<select value={selected.period_id} onChange={(event) => { const period = options.periods.find((item) => item.id === event.target.value); mutateSelected({ period_id: event.target.value, period_code: period?.code ?? selected.period_code, period_name: period?.name ?? selected.period_name }); }}>{options.periods.filter((period) => period.usage !== "DISABLED" || period.id === selected.period_id).map((period) => <option key={period.id} value={period.id}>{period.code.toUpperCase()} · {period.name}</option>)}</select></label>
                 <label>实际开赛时间<input type="time" value={selected.start_time.slice(0, 5)} onChange={(event) => mutateSelected({ start_time: event.target.value })} /></label>
-                <label>标准场地<select value={selected.standard_venue_id ?? ""} onChange={(event) => { const venue = options.venues.find((item) => item.id === event.target.value); mutateSelected({ standard_venue_id: venue?.id ?? null, venue_name: venue?.name ?? selected.venue_name }); }}><option value="">其他场地</option>{options.venues.map((venue) => <option key={venue.id} value={venue.id}>{venue.name}</option>)}</select></label>
-                <label>实际场地<input disabled={selected.standard_venue_id !== null} value={selected.venue_name} onChange={(event) => mutateSelected({ venue_name: event.target.value })} /></label>
+                <GameVenueField key={selected.id} game={selected} baseline={baselines[selected.id]}
+                  venues={options.venues} onChange={mutateSelected} />
                 <label>比赛状态<select value={selected.status} onChange={(event) => { const status = event.target.value; mutateSelected({ status, ...(status === "SCHEDULED" || status === "VOID" ? { home_score: null, away_score: null } : {}) }); }}>{resultStatuses.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
                 <label>主队<select value={selected.home_team_id ?? ""} onChange={(event) => mutateSelected({ home_team_id: event.target.value || null })}><option value="">待定</option>{teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}</select></label>
                 <label>客队<select value={selected.away_team_id ?? ""} onChange={(event) => mutateSelected({ away_team_id: event.target.value || null })}><option value="">待定</option>{teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}</select></label>
@@ -423,7 +472,7 @@ export function CorrectionCenterPage({
               <div>{Object.values(drafts).map((game) => <button key={game.id} className={isChanged(game, baselines[game.id]) ? "dirty" : ""} type="button" onClick={() => setSelectedId(game.id)}>{game.code}</button>)}</div>
             </section>
           )}
-          <label className="correction-reason">纠错理由（选填）<textarea disabled={locked} maxLength={500} value={reason} onChange={(event) => { setReason(event.target.value); setPreviewStale(Boolean(preview)); setAcknowledged(false); }} placeholder="例如：赛果录入错误、参赛方更正或归档资料恢复说明" /></label>
+          <label className="correction-reason">纠错理由（选填）<textarea disabled={locked || busy || refreshFailed || correction?.status === "APPLIED"} maxLength={500} value={reason} onChange={(event) => { setReason(event.target.value); setPreviewStale(Boolean(preview)); setAcknowledged(false); }} placeholder="例如：赛果录入错误、参赛方更正或归档资料恢复说明" /></label>
           <button className="primary-action" type="button" disabled={busy || !changedDrafts.length || locked} onClick={() => void previewChanges()}>{busy ? "正在核对…" : previewStale ? "重新生成影响预览" : "生成影响预览"}</button>
         </main>
 
@@ -460,7 +509,6 @@ export function CorrectionCenterPage({
         </aside>
       </div>
 
-      {message && <p className="operation-message" role="status">{message}</p>}
       <section className="correction-history">
         <div><p className="eyebrow">审计入口</p><h3>最近纠错单</h3></div>
         <div>{history.slice(0, 8).map((item) => <article key={item.id}><strong>{item.status}</strong><span>{item.created_by} · {new Date(item.created_at).toLocaleString("zh-CN")}</span><small>{item.reason || "未填写理由"}</small></article>)}</div>

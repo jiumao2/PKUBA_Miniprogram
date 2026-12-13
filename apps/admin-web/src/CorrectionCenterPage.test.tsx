@@ -140,7 +140,7 @@ describe("CorrectionCenterPage", () => {
         season={season}
         games={[game]}
         initialGameId={game.id}
-        initialDraft={{ ...game, date: "2026-05-11", version: 2 }}
+        initialDraft={{ ...game, date: "2026-05-11" }}
         onSeasonChange={vi.fn()}
         onUpdated={onUpdated}
         onOpenScoresheet={vi.fn()}
@@ -226,5 +226,114 @@ describe("CorrectionCenterPage", () => {
       }),
     );
     expect(screen.queryByText("PREVIEW_STALE")).not.toBeInTheDocument();
+  });
+
+  async function frozen(onUpdated = vi.fn().mockResolvedValue(undefined)) {
+    const client = clientWith();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<CorrectionCenterPage
+      client={client} seasons={[season]} season={season} games={[game]}
+      initialGameId={game.id} initialDraft={{ ...game, date: "2026-05-11" }}
+      onSeasonChange={vi.fn()} onUpdated={onUpdated} onOpenScoresheet={vi.fn()}
+    />);
+    await screen.findByLabelText("比赛日期");
+    await userEvent.type(screen.getByLabelText("查找比赛"), "final");
+    await userEvent.type(screen.getByLabelText("纠错理由（选填）"), "本次");
+    await userEvent.click(screen.getByLabelText(/使用超级管理员赛程例外/));
+    await userEvent.click(screen.getByText("生成影响预览"));
+    await userEvent.click(await screen.findByLabelText(/我已核对修改前后内容/));
+    await userEvent.click(screen.getByText("冻结纠错单"));
+    await screen.findByText("等待最终应用");
+    return client;
+  }
+
+  it("keeps search and starts the next correction with the latest game and clean controls", async () => {
+    const client = await frozen();
+    vi.mocked(client.getAdminScheduleGame).mockResolvedValue({ ...game, version: 10, date: "2026-05-11" });
+    await userEvent.click(screen.getByText("确认并原子应用"));
+    await screen.findByText(/纠错已应用，可继续选择比赛/);
+    expect(screen.getByLabelText("查找比赛")).toHaveValue("final");
+    await userEvent.click(screen.getByText(/男甲 · men-a-final/));
+    expect(await screen.findByText("v10")).toBeVisible();
+    expect(screen.getByLabelText("纠错理由（选填）")).toHaveValue("");
+    expect(screen.getByLabelText(/使用超级管理员赛程例外/)).not.toBeChecked();
+    expect(screen.getByLabelText("比赛日期")).toBeEnabled();
+    expect(screen.queryByText("确认并原子应用")).toBeNull();
+  });
+
+  it("retries only the refresh if application succeeded", async () => {
+    const refresh = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
+    const client = await frozen(refresh);
+    await userEvent.click(screen.getByText("确认并原子应用"));
+    expect(await screen.findByText(/已应用.*刷新失败/)).toBeVisible();
+    await userEvent.click(screen.getByText("重新加载"));
+    expect(await screen.findByText(/纠错已应用，可继续选择比赛/)).toBeVisible();
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(client.applyCompetitionCorrection).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves the draft and unlocks editing on cancellation", async () => {
+    await frozen();
+    await userEvent.click(screen.getByText("取消纠错单"));
+    expect(screen.getByLabelText("比赛日期")).toBeEnabled();
+    expect(screen.getByLabelText("比赛日期")).toHaveValue("2026-05-11");
+    expect(screen.getByLabelText("纠错理由（选填）")).toHaveValue("本次");
+    expect(screen.getByText("生成影响预览")).toBeEnabled();
+  });
+
+  it.each([true, false])("never puts an old venue on a newer server version (draft=%s)", async (edited) => {
+    const old = { ...game, version: 2, venue_name: "旧场地", standard_venue_id: null };
+    const client = clientWith();
+    render(<CorrectionCenterPage
+      client={client} seasons={[season]} season={season} games={[old]}
+      initialGameId={old.id} initialDraft={edited ? { ...old, date: "2026-05-11" } : null}
+      onSeasonChange={vi.fn()} onUpdated={vi.fn()} onOpenScoresheet={vi.fn()}
+    />);
+    expect(await screen.findByLabelText("比赛日期")).toHaveValue(game.date);
+    expect(screen.getByRole("combobox", { name: "比赛场地" })).toHaveValue("venue-1");
+    expect(screen.getByText("生成影响预览")).toBeDisabled();
+    if (edited) expect(screen.getByText(/比赛已更新/)).toBeVisible();
+    expect(client.previewCompetitionCorrection).not.toHaveBeenCalled();
+  });
+
+  it("shows a name-only match without creating a venue link on a score edit", async () => {
+    const imported = { ...game, standard_venue_id: null };
+    const client = clientWith({ getAdminScheduleGame: vi.fn().mockResolvedValue(imported) });
+    render(<CorrectionCenterPage
+      client={client} seasons={[season]} season={season} games={[imported]}
+      initialGameId={game.id} onSeasonChange={vi.fn()} onUpdated={vi.fn()} onOpenScoresheet={vi.fn()}
+    />);
+    expect(await screen.findByRole("combobox", { name: "比赛场地" })).toHaveValue("venue-1");
+    expect(screen.getByText("生成影响预览")).toBeDisabled();
+    await userEvent.type(screen.getByLabelText("主队比分"), "32");
+    await userEvent.click(screen.getByText("生成影响预览"));
+    expect(client.previewCompetitionCorrection).toHaveBeenCalledWith(expect.objectContaining({
+      changes: [expect.objectContaining({ standard_venue_id: null, venue_name: game.venue_name })],
+    }));
+  });
+
+  it("reads a draw target missing from the list and opens its current details", async () => {
+    const client = clientWith();
+    render(<CorrectionCenterPage
+      client={client} seasons={[season]} season={season} games={[]} initialGameId={game.id}
+      onSeasonChange={vi.fn()} onUpdated={vi.fn()} onOpenScoresheet={vi.fn()}
+    />);
+    expect(await screen.findByLabelText("比赛日期")).toHaveValue(game.date);
+    expect(client.getAdminScheduleGame).toHaveBeenCalledWith(game.id);
+    expect(screen.getByRole("button", { name: /男甲.*men-a-final/ })).toHaveClass("active");
+    expect(screen.getByText("生成影响预览")).toBeDisabled();
+  });
+
+  it("rejects a deep link when the game's period belongs to a different season", async () => {
+    const client = clientWith({
+      getAdminScheduleGame: vi.fn().mockResolvedValue({ ...game, period_id: "other-season-period" }),
+    });
+    render(<CorrectionCenterPage
+      client={client} seasons={[season]} season={season} games={[game]} initialGameId={game.id}
+      onSeasonChange={vi.fn()} onUpdated={vi.fn()} onOpenScoresheet={vi.fn()}
+    />);
+    expect(await screen.findByText(/比赛不属于当前赛季/)).toBeVisible();
+    expect(screen.queryByLabelText("比赛日期")).toBeNull();
+    expect(client.previewCompetitionCorrection).not.toHaveBeenCalled();
   });
 });

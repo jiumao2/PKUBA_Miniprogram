@@ -31,6 +31,7 @@ from core.models import (
 )
 from core.services.archive_invalidation import invalidate_ready_season_archives
 from core.services.game_results import append_game_result_revision
+from core.services.game_venues import resolve_venue_name, sync_venue_reservation
 from core.services.rescheduling import RescheduleError, admin_cancel_request
 from core.services.schedule_capacity import effective_capacity
 from core.services.superadmin_command_lock import (
@@ -164,7 +165,7 @@ def _normalize_change(game: Game, raw: dict[str, object]) -> dict[str, object]:
     status = str(raw.get("status") or "")
     if status not in Game.Status.values:
         raise CompetitionCorrectionError("比赛状态不合法。", "STATUS_INVALID")
-    venue_name = str(raw.get("venue_name") or "").strip()
+    venue_name = str(raw.get("venue_name") or "")
     return {
         "game_id": str(game.id),
         "expected_version": int(raw.get("expected_version") or 0),
@@ -697,24 +698,20 @@ def analyze_correction(
                     "game_id": str(game.id),
                 }
             )
-        standard_venue_id = _uuid(change["standard_venue_id"])
-        if standard_venue_id:
-            venue = Venue.objects.filter(
-                id=standard_venue_id,
-                season=season,
-                active=True,
-                is_standard=True,
-            ).first()
-            if venue is None:
-                blockers.append(
-                    {
-                        "code": "SCHEDULE_OPTION_INVALID",
-                        "message": "标准场地不属于当前赛季。",
-                        "game_id": str(game.id),
-                    }
-                )
-            else:
-                change["venue_name"] = venue.name
+        try:
+            change["venue_name"] = resolve_venue_name(
+                game, current_id=_uuid(before[game.id]["standard_venue_id"]),
+                venue_id=_uuid(change["standard_venue_id"]), name=str(change["venue_name"]),
+                target_date=_iso_date(change["date"]), period_id=_uuid(change["period_id"]),
+            )
+        except Venue.DoesNotExist:
+            blockers.append(
+                {
+                    "code": "SCHEDULE_OPTION_INVALID",
+                    "message": "请选择本赛季启用的标准场地。",
+                    "game_id": str(game.id),
+                }
+            )
         if not str(change["venue_name"]).strip():
             blockers.append(
                 {
@@ -1177,33 +1174,6 @@ def _apply_downstream_resolutions(
             )
 
 
-def _update_reservation(game: Game, standard_venue_id: UUID | None) -> None:
-    allocations = list(
-        SlotReservation.objects.select_for_update().filter(
-            converted_game=game,
-            status=SlotReservation.Status.CONVERTED,
-        )
-    )
-    venue = Venue.objects.filter(id=standard_venue_id).first() if standard_venue_id else None
-    if venue and game.status != Game.Status.VOID:
-        allocation = allocations[0] if allocations else SlotReservation(
-            season=game.season,
-            converted_game=game,
-        )
-        allocation.date = game.date
-        allocation.period = game.period
-        allocation.venue = venue
-        allocation.venue_name = venue.name
-        allocation.status = SlotReservation.Status.CONVERTED
-        allocation.released_at = None
-        allocation.save()
-        allocations = allocations[1:]
-    for allocation in allocations:
-        allocation.status = SlotReservation.Status.RELEASED
-        allocation.released_at = timezone.now()
-        allocation.save(update_fields=["status", "released_at", "updated_at"])
-
-
 def _withdraw_publication(
     *,
     sheet: GameScoresheet,
@@ -1272,7 +1242,7 @@ def _apply_game_change(
         team_id=game.away_team_id,
         actor=actor,
     )
-    _update_reservation(game, _uuid(change["standard_venue_id"]))
+    sync_venue_reservation(game, _uuid(change["standard_venue_id"]))
     result_changed = _result_differs(before, change)
     sheet = GameScoresheet.objects.select_for_update().filter(game=game).first()
     if result_changed and sheet and sheet.current_publication_id and not keep_publication:
