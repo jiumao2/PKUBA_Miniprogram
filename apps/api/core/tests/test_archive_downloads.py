@@ -61,6 +61,29 @@ def test_handoff_issues_fixed_grant_only_after_valid_start(client, download, mon
     assert client.get(url, secure=True, **headers).status_code == 401
 
 
+@pytest.mark.parametrize("delivery", [{}, HANDOFF])
+def test_conditional_request_without_content_does_not_start_a_download(
+    client, download, delivery, monkeypatch,
+):
+    job, _, url = download
+    etag = f'"{job.file_sha256}"'
+    for condition, expected in (
+        ({"HTTP_IF_NONE_MATCH": etag}, 304),
+        ({"HTTP_IF_MATCH": '"different"'}, 412),
+        ({"HTTP_IF_MODIFIED_SINCE": "Fri, 01 Jan 2100 00:00:00 GMT"}, 304),
+        ({"HTTP_IF_UNMODIFIED_SINCE": "Sat, 01 Jan 2000 00:00:00 GMT"}, 412),
+    ):
+        response = client.get(url, secure=True, **delivery, **condition)
+        assert response.status_code == expected and not response.cookies
+        assert not response.has_header("X-PKUBA-Archive-Path")
+        assert response["ETag"] == etag and response["Cache-Control"] == "no-store, private"
+    job.refresh_from_db()
+    assert job.download_count == 0 and job.last_downloaded_at is None
+    later = time.time() + 3600
+    monkeypatch.setattr(time, "time", lambda: later)
+    assert client.get(url, secure=True, HTTP_RANGE="bytes=1-", **delivery).status_code == 401
+
+
 def test_expired_url_cannot_start_or_switch_transfers(client, download, monkeypatch):
     job, _, url = download
     issued = time.time()

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import stat
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -12,6 +13,7 @@ from django.core import signing
 from django.db import models, transaction
 from django.http import FileResponse, HttpRequest, HttpResponse, StreamingHttpResponse
 from django.utils import timezone
+from django.utils.cache import get_conditional_response
 from ninja import Header, Router, Schema, Status
 
 from core.api_security import superadmin_session_auth
@@ -425,7 +427,7 @@ def _validate_ticket(request: HttpRequest, job: ArchiveJob, ticket: str) -> bool
     return all(str(payload.get(key, "")) == value for key, value in expected.items())
 
 
-def _download_path(job: ArchiveJob) -> Path | None:
+def _download_file(job: ArchiveJob) -> tuple[Path, int] | None:
     # Only the publishing worker's final, immutable file may be delegated.
     filename = job.filename
     if (
@@ -435,9 +437,15 @@ def _download_path(job: ArchiveJob) -> Path | None:
     ):
         return None
     path = archive_root() / job.artifact_key
-    if path.resolve() != path or not path.is_file() or path.stat().st_size != job.byte_size:
+    try:
+        if path.resolve(strict=True) != path:
+            return None
+        info = path.stat()
+    except (OSError, RuntimeError):
         return None
-    return path
+    if not stat.S_ISREG(info.st_mode) or info.st_size != job.byte_size:
+        return None
+    return path, int(info.st_mtime)
 
 
 def _byte_range(range_header: str, size: int) -> tuple[int, int] | None:
@@ -510,9 +518,10 @@ def download_archive(request: HttpRequest, job_id: UUID, ticket: str):
         return Status(409, {"code": "ARCHIVE_EXPIRED", "message": "归档文件已经过期。"})
     if job.kind == ArchiveJob.Kind.SYSTEM_RAW and not _secure_or_local(request):
         return Status(409, {"code": "HTTPS_REQUIRED", "message": "全系统备份只能通过 HTTPS 下载。"})
-    path = _download_path(job)
-    if path is None:
+    artifact = _download_file(job)
+    if artifact is None:
         return Status(404, {"code": "ARCHIVE_FILE_MISSING", "message": "归档文件不存在。"})
+    path, last_modified = artifact
     etag = f'"{job.file_sha256}"'
     span = None
     raw_range = request.headers.get("Range")
@@ -525,6 +534,13 @@ def download_archive(request: HttpRequest, job_id: UUID, ticket: str):
     # An expired start URL alone must never authorize a new transfer.
     if not initial and (not span or span[0] == 0 or raw_range.startswith("bytes=-")):
         return Status(401, {"code": "DOWNLOAD_TICKET_INVALID", "message": "下载凭据无效或已过期。"})
+
+    # A 304 or 412 never starts a download, even when Caddy serves the file.
+    conditional = get_conditional_response(request, etag=etag, last_modified=last_modified)
+    if conditional is not None:
+        conditional["ETag"] = etag
+        conditional["Cache-Control"] = "no-store, private"
+        return conditional
 
     if request.headers.get("X-PKUBA-Archive-Delivery") == "caddy":
         response = HttpResponse(content_type="application/octet-stream")

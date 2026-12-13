@@ -22,7 +22,15 @@
 			handle_response @approved {
 				route {
 					copy_response_headers {
-						include Content-Type Content-Disposition Cache-Control X-Content-Type-Options Etag Set-Cookie
+						include Content-Type Cache-Control X-Content-Type-Options Etag
+					}
+					# Only a successful file response starts a browser download.
+					header Content-Disposition {rp.header.Content-Disposition} {
+						match status 200 206
+					}
+					@grant expression `{rp.header.Set-Cookie} != null && {rp.header.Set-Cookie} != ""`
+					header @grant Set-Cookie {rp.header.Set-Cookie} {
+						match status 200 206
 					}
 					rewrite * {rp.header.X-Pkuba-Archive-Path}
 					file_server {

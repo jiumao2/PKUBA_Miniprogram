@@ -16,7 +16,7 @@ api_image="pkuba-slot-proto-api:$suffix"
 database_url="postgresql://pkuba:pkuba@$db:5432/pkuba"
 
 cleanup() {
-  docker rm -f "$slot" "$api" "$db" >/dev/null 2>&1 || true
+  docker rm -f "$slot" "$slot-empty" "$api" "$db" >/dev/null 2>&1 || true
   if [[ -n $archives ]]; then docker volume rm "$archives" >/dev/null 2>&1 || true; fi
   docker network rm "$network" >/dev/null 2>&1 || true
   docker image rm -f "$api_image" >/dev/null 2>&1 || true
@@ -85,6 +85,12 @@ docker run --rm -d \
   -e PKUBA_GIT_COMMIT=0000000000000000000000000000000000000000 \
   -v "$repo_root/infra/Caddyfile.slot:/etc/caddy/Caddyfile:ro" \
   -v "$archives:/srv/private-archives:ro" \
+  "$caddy_image" >/dev/null
+
+# A second slot without the file simulates loss after Django's authorization.
+docker run --rm -d --name "$slot-empty" --network "$network" \
+  -e "PKUBA_SLOT_API_UPSTREAM=$api:8000" \
+  -v "$repo_root/infra/Caddyfile.slot:/etc/caddy/Caddyfile:ro" \
   "$caddy_image" >/dev/null
 
 port=$(docker port "$slot" 8080/tcp | awk -F: 'NR == 1 {print $NF}')
@@ -175,8 +181,8 @@ client.force_login(user)
 url = client.post(f"/api/v1/admin/archive-jobs/{job.id}/download-ticket", secure=True).json()["url"]
 session = client.cookies["pkuba_sessionid"].OutputString(attrs=[])
 
-def get(path, **headers):
-    conn = HTTPConnection(sys.argv[1], 8080, timeout=10)
+def get(path, slot=sys.argv[1], **headers):
+    conn = HTTPConnection(slot, 8080, timeout=10)
     conn.request("GET", path, headers={"Host": host, **headers})
     response = conn.getresponse()
     body = response.read()
@@ -186,6 +192,15 @@ def get(path, **headers):
 
 assert get(url)[0].status == 401
 assert get("/"+quote(key))[1] != payload
+for condition, expected in (({"If-Match": '"different"'}, 412), ({"If-None-Match": f'"{digest}"'}, 304)):
+    res, body = get(url, Cookie=session, **condition)
+    assert res.status == expected and not body and not res.getheader("Set-Cookie")
+    assert not res.getheader("Content-Disposition")
+job.refresh_from_db()
+assert job.download_count == 0
+res, body = get(url, slot=sys.argv[1]+"-empty", Cookie=session)
+assert res.status == 404 and not res.getheader("Set-Cookie")
+assert not res.getheader("Content-Disposition")
 res, body = get(url, Cookie=session)
 assert res.status == 200 and body == payload
 assert res.getheader("Last-Modified") and res.getheader("ETag") == f'"{digest}"'
