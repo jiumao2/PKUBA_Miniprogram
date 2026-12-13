@@ -157,6 +157,7 @@ services:
       - "${PKUBA_WEB_PORT:-8088}:8080"
     volumes:
       - ./infra/Caddyfile.wsl:/etc/caddy/Caddyfile:ro
+      - pkuba-wsl-archives:/srv/private-archives:ro
     depends_on:
       api:
         condition: service_healthy

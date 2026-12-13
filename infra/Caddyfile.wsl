@@ -1,6 +1,39 @@
 :8080 {
 	encode zstd gzip
 
+	@archiveDownload {
+		method GET
+		path_regexp ^/api/v1/admin/archive-jobs/[0-9a-fA-F-]{36}/download$
+	}
+	handle @archiveDownload {
+		reverse_proxy api:8000 {
+			header_up X-PKUBA-Archive-Delivery caddy
+			@approved {
+				status 200
+				header X-PKUBA-Archive-Path /jobs/*
+			}
+			handle_response @approved {
+				route {
+					copy_response_headers {
+						include Content-Type Cache-Control X-Content-Type-Options Etag
+					}
+					# Only a successful file response starts a browser download.
+					header Content-Disposition {rp.header.Content-Disposition} {
+						match status 200 206
+					}
+					@grant expression `{rp.header.Set-Cookie} != null && {rp.header.Set-Cookie} != ""`
+					header @grant Set-Cookie {rp.header.Set-Cookie} {
+						match status 200 206
+					}
+					rewrite * {rp.header.X-Pkuba-Archive-Path}
+					file_server {
+						root /srv/private-archives
+					}
+				}
+			}
+		}
+	}
+
 	handle /api/* {
 		reverse_proxy api:8000
 	}

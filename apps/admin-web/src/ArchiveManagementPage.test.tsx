@@ -63,6 +63,36 @@ const baseClient = () => ({
 afterEach(() => cleanup());
 
 describe("ArchiveManagementPage", () => {
+  it("hands off one file to the browser without confirming or clearing it", async () => {
+    const job = {
+      id: "40000000-0000-0000-0000-000000000001", status: "READY", kind: "SYSTEM_RAW",
+      filename: "backup.tar.zst", byte_size: 100, file_sha256: "a".repeat(64),
+      created_at: "2026-05-10T08:00:00Z", download_count: 0,
+    };
+    // A same-document target lets jsdom exercise location.assign without navigating away.
+    const client = {
+      ...baseClient(),
+      listSystemBackups: vi.fn().mockResolvedValue({ ...emptyPage, total: 1, items: [job] }),
+      previewMediaPurge: vi.fn().mockResolvedValue(purgePreview(nextSeason, 1)),
+      issueArchiveDownloadTicket: vi.fn().mockResolvedValue({
+        filename: job.filename, url: "#download",
+      }),
+      confirmArchiveSaved: vi.fn(),
+    };
+    const before = window.location.href;
+    try {
+      render(<ArchiveManagementPage client={client as unknown as AdminClient}
+        seasons={[nextSeason]} seasonId={nextSeason.id} onSeasonChange={vi.fn()} />);
+      await userEvent.click(await screen.findByRole("button", { name: "下载" }));
+      expect(await screen.findByRole("status")).toHaveTextContent("下载完成后无需操作");
+      expect(window.location.hash).toBe("#download");
+      expect(client.issueArchiveDownloadTicket).toHaveBeenCalledExactlyOnceWith(job.id);
+      expect(client.confirmArchiveSaved).not.toHaveBeenCalled();
+    } finally {
+      window.history.replaceState(null, "", before);
+    }
+  });
+
   it("shows storage, blockers, and resumes a failed purge", async () => {
     const retryMediaPurge = vi.fn().mockResolvedValue({});
     const client = {

@@ -2,23 +2,26 @@ from __future__ import annotations
 
 import hashlib
 import re
+import stat
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 from uuid import UUID
 
+from django.conf import settings
 from django.core import signing
 from django.db import models, transaction
-from django.http import FileResponse, HttpRequest, StreamingHttpResponse
+from django.http import FileResponse, HttpRequest, HttpResponse, StreamingHttpResponse
 from django.utils import timezone
+from django.utils.cache import get_conditional_response
 from ninja import Header, Router, Schema, Status
 
 from core.api_security import superadmin_session_auth
 from core.models import Account, ArchiveJob, MediaPurgeJob, Season
 from core.services.archive_exports import (
     ArchiveError,
-    _safe_artifact_path,
     archive_preview,
+    archive_root,
     create_archive_job,
     create_media_purge_job,
     discard_archive,
@@ -30,6 +33,7 @@ from core.services.idempotency import IdempotencyError, execute_idempotent
 
 router = Router(tags=["admin-archives"], auth=superadmin_session_auth)
 DOWNLOAD_TICKET_MAX_AGE = 15 * 60
+DOWNLOAD_RESUME_MAX_AGE = 6 * 60 * 60
 DOWNLOAD_CHUNK = 1024 * 1024
 
 
@@ -423,28 +427,34 @@ def _validate_ticket(request: HttpRequest, job: ArchiveJob, ticket: str) -> bool
     return all(str(payload.get(key, "")) == value for key, value in expected.items())
 
 
-def _range_response(path: Path, filename: str, range_header: str | None):
-    size = path.stat().st_size
-    ascii_name = filename.encode("ascii", "ignore").decode() or "archive"
-    disposition = f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(filename)}"
-    headers = {
-        "Content-Disposition": disposition,
-        "Accept-Ranges": "bytes",
-        "Cache-Control": "no-store, private",
-        "X-Content-Type-Options": "nosniff",
-    }
-    if not range_header:
-        response = FileResponse(path.open("rb"), content_type="application/octet-stream")
-        for key, value in headers.items():
-            response[key] = value
-        response["Content-Length"] = str(size)
-        return response
-    match = re.fullmatch(r"bytes=(\d*)-(\d*)", range_header.strip())
+def _download_file(job: ArchiveJob) -> tuple[Path, int] | None:
+    # Only the publishing worker's final, immutable file may be delegated.
+    filename = job.filename
+    if (
+        not filename.endswith((".zip", ".tar.zst"))
+        or re.search(r'[/\\"\x00-\x1f\x7f]', filename)
+        or job.artifact_key != f"jobs/{job.id}/{filename}"
+    ):
+        return None
+    path = archive_root() / job.artifact_key
+    try:
+        if path.resolve(strict=True) != path:
+            return None
+        info = path.stat()
+    except (OSError, RuntimeError):
+        return None
+    if not stat.S_ISREG(info.st_mode) or info.st_size != job.byte_size:
+        return None
+    return path, int(info.st_mtime)
+
+
+def _byte_range(range_header: str, size: int) -> tuple[int, int] | None:
+    match = re.fullmatch(r"bytes=([0-9]{0,19})-([0-9]{0,19})", range_header)
     if not match:
-        return Status(416, {"code": "RANGE_INVALID", "message": "下载范围无效。"})
+        return None
     start_text, end_text = match.groups()
     if not start_text and not end_text:
-        return Status(416, {"code": "RANGE_INVALID", "message": "下载范围无效。"})
+        return None
     if start_text:
         start = int(start_text)
         end = min(int(end_text) if end_text else size - 1, size - 1)
@@ -452,7 +462,15 @@ def _range_response(path: Path, filename: str, range_header: str | None):
         length = min(int(end_text), size)
         start, end = size - length, size - 1
     if start >= size or start > end:
-        return Status(416, {"code": "RANGE_INVALID", "message": "下载范围超出文件。"})
+        return None
+    return start, end
+
+
+def _stream_archive(path: Path, size: int, span: tuple[int, int] | None):
+    # Direct API clients and local servers without the Caddy handoff.
+    if span is None:
+        return FileResponse(path.open("rb"), content_type="application/octet-stream")
+    start, end = span
 
     def chunks():
         remaining = end - start + 1
@@ -466,8 +484,6 @@ def _range_response(path: Path, filename: str, range_header: str | None):
                 yield chunk
 
     response = StreamingHttpResponse(chunks(), status=206, content_type="application/octet-stream")
-    for key, value in headers.items():
-        response[key] = value
     response["Content-Length"] = str(end - start + 1)
     response["Content-Range"] = f"bytes {start}-{end}/{size}"
     return response
@@ -481,19 +497,75 @@ def download_archive(request: HttpRequest, job_id: UUID, ticket: str):
     job = ArchiveJob.objects.filter(id=job_id).first()
     if job is None:
         return Status(404, {"code": "ARCHIVE_NOT_FOUND", "message": "归档任务不存在。"})
-    if not _validate_ticket(request, job, ticket):
+    ticket_id = hashlib.sha256(ticket.encode()).hexdigest()
+    cookie_name = f"pkuba_resume_{ticket_id[:24]}"
+    binding = {**_ticket_payload(request, job), "ticket": ticket_id, "sha256": job.file_sha256}
+    grant = request.COOKIES.get(cookie_name, "")
+    can_resume = False
+    if grant:
+        try:
+            can_resume = signing.loads(
+                grant, salt="pkuba.archive-resume", max_age=DOWNLOAD_RESUME_MAX_AGE
+            ) == binding
+        except signing.BadSignature:
+            pass
+    initial = _validate_ticket(request, job, ticket)
+    if not initial and not can_resume:
         return Status(401, {"code": "DOWNLOAD_TICKET_INVALID", "message": "下载凭据无效或已过期。"})
     if job.status != ArchiveJob.Status.READY or not job.artifact_key:
         return Status(409, {"code": "ARCHIVE_NOT_READY", "message": "归档文件尚不可下载。"})
-    path = _safe_artifact_path(job.artifact_key)
-    if not path.is_file():
+    if job.expires_at and job.expires_at <= timezone.now():
+        return Status(409, {"code": "ARCHIVE_EXPIRED", "message": "归档文件已经过期。"})
+    if job.kind == ArchiveJob.Kind.SYSTEM_RAW and not _secure_or_local(request):
+        return Status(409, {"code": "HTTPS_REQUIRED", "message": "全系统备份只能通过 HTTPS 下载。"})
+    artifact = _download_file(job)
+    if artifact is None:
         return Status(404, {"code": "ARCHIVE_FILE_MISSING", "message": "归档文件不存在。"})
-    response = _range_response(path, job.filename, request.headers.get("Range"))
-    if response.status_code in {200, 206}:
-        ArchiveJob.objects.filter(id=job.id).update(
-            download_count=models.F("download_count") + 1,
-            last_downloaded_at=timezone.now(),
+    path, last_modified = artifact
+    etag = f'"{job.file_sha256}"'
+    span = None
+    raw_range = request.headers.get("Range")
+    if raw_range is not None:
+        span = _byte_range(raw_range, job.byte_size)
+        if span is None:
+            return Status(416, {"code": "RANGE_INVALID", "message": "下载范围无效。"})
+        if request.headers.get("If-Range", etag) != etag:
+            span = None
+    # An expired start URL alone must never authorize a new transfer.
+    if not initial and (not span or span[0] == 0 or raw_range.startswith("bytes=-")):
+        return Status(401, {"code": "DOWNLOAD_TICKET_INVALID", "message": "下载凭据无效或已过期。"})
+
+    # A 304 or 412 never starts a download, even when Caddy serves the file.
+    conditional = get_conditional_response(request, etag=etag, last_modified=last_modified)
+    if conditional is not None:
+        conditional["ETag"] = etag
+        conditional["Cache-Control"] = "no-store, private"
+        return conditional
+
+    if request.headers.get("X-PKUBA-Archive-Delivery") == "caddy":
+        response = HttpResponse(content_type="application/octet-stream")
+        response["X-PKUBA-Archive-Path"] = "/" + quote(job.artifact_key)
+    else:
+        response = _stream_archive(path, job.byte_size, span)
+    ascii_name = job.filename.encode("ascii", "ignore").decode() or "archive"
+    response["Content-Disposition"] = (
+        f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(job.filename)}"
+    )
+    response["Accept-Ranges"] = "bytes"
+    response["Cache-Control"] = "no-store, private"
+    response["X-Content-Type-Options"] = "nosniff"
+    response["ETag"] = etag
+    if initial and not can_resume:
+        response.set_cookie(
+            cookie_name, signing.dumps(binding, salt="pkuba.archive-resume"),
+            max_age=DOWNLOAD_RESUME_MAX_AGE, path=request.path,
+            secure=settings.SESSION_COOKIE_SECURE or request.is_secure(),
+            httponly=True, samesite="Strict",
         )
+    ArchiveJob.objects.filter(id=job.id).update(
+        download_count=models.F("download_count") + 1,
+        last_downloaded_at=timezone.now(),
+    )
     return response
 
 

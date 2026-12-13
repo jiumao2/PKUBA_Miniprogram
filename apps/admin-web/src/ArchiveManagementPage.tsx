@@ -192,7 +192,7 @@ export function ArchiveManagementPage({
     await run(`download-${job.id}`, async () => {
       const ticket = await client.issueArchiveDownloadTicket(job.id);
       window.location.assign(ticket.url);
-      setNotice(`已开始下载 ${ticket.filename}。请按页面显示的 SHA-256 核对文件。`);
+      setNotice(`请在浏览器下载列表查看 ${ticket.filename} 的进度。下载完成后无需操作，服务器暂存包到期自动清理。`);
     });
   };
 

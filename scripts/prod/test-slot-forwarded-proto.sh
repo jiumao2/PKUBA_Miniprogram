@@ -11,11 +11,13 @@ network="pkuba-slot-proto-$suffix"
 db="pkuba-slot-proto-db-$suffix"
 api="pkuba-slot-proto-api-$suffix"
 slot="pkuba-slot-proto-web-$suffix"
+archives=
 api_image="pkuba-slot-proto-api:$suffix"
 database_url="postgresql://pkuba:pkuba@$db:5432/pkuba"
 
 cleanup() {
-  docker rm -f "$slot" "$api" "$db" >/dev/null 2>&1 || true
+  docker rm -f "$slot" "$slot-empty" "$api" "$db" >/dev/null 2>&1 || true
+  if [[ -n $archives ]]; then docker volume rm "$archives" >/dev/null 2>&1 || true; fi
   docker network rm "$network" >/dev/null 2>&1 || true
   docker image rm -f "$api_image" >/dev/null 2>&1 || true
   rm -rf -- "$fixture"
@@ -58,9 +60,12 @@ docker run --rm \
   -e DJANGO_SECRET_KEY=slot-forwarded-proto-regression-only \
   "$api_image" python manage.py migrate --noinput >/dev/null
 
+archives=$(docker volume create)
 docker run --rm -d \
   --name "$api" \
   --network "$network" \
+  -v "$archives:/test-archives" \
+  -e LOCAL_ARCHIVE_ROOT=/test-archives \
   -e DATABASE_URL="$database_url" \
   -e DJANGO_SECRET_KEY=slot-forwarded-proto-regression-only \
   -e DJANGO_DEBUG=0 \
@@ -78,6 +83,13 @@ docker run --rm -d \
   -e "PKUBA_SLOT_API_UPSTREAM=$api:8000" \
   -e PKUBA_RELEASE_TAG=v1.0.0 \
   -e PKUBA_GIT_COMMIT=0000000000000000000000000000000000000000 \
+  -v "$repo_root/infra/Caddyfile.slot:/etc/caddy/Caddyfile:ro" \
+  -v "$archives:/srv/private-archives:ro" \
+  "$caddy_image" >/dev/null
+
+# A second slot without the file simulates loss after Django's authorization.
+docker run --rm -d --name "$slot-empty" --network "$network" \
+  -e "PKUBA_SLOT_API_UPSTREAM=$api:8000" \
   -v "$repo_root/infra/Caddyfile.slot:/etc/caddy/Caddyfile:ro" \
   "$caddy_image" >/dev/null
 
@@ -133,4 +145,76 @@ docker run --rm --network none \
   "$api_image" \
   python -c 'import json; from pathlib import Path; payload=json.loads(Path("/fixture/challenge.json").read_text()); assert set(payload)=={"scan_payload","browser_token","expires_at","expires_in"}; assert payload["scan_payload"].startswith("PKUBA_ADMIN_WEB_LOGIN:1:"); assert payload["browser_token"]; assert payload["expires_at"]; assert payload["expires_in"] > 0'
 
-echo "Slot Caddy to real Django forwarded-proto and web-login challenge regression passed."
+# Verify the actual handoff, including the slot's trusted HTTPS header. All data
+# and sessions are synthetic and confined to this disposable test network.
+docker exec -i "$api" python - "$slot" <<'PY'
+import hashlib, os, sys, uuid
+from datetime import timedelta
+from http.client import HTTPConnection
+from urllib.parse import quote
+
+os.environ["DJANGO_SETTINGS_MODULE"] = "config.settings"
+import django
+django.setup()
+from django.test import Client
+from django.utils import timezone
+from core.models import Account, ArchiveJob
+from core.services.archive_exports import archive_root
+
+host = "admin.example.test"
+user = Account.objects.create(username="slot-archive-test", role=Account.Role.SUPERADMIN)
+job_id = uuid.uuid4()
+name = "PKUBA_FullBackup_合成%25.tar.zst"
+key = f"jobs/{job_id}/{name}"
+payload = b"slot-test-only"
+artifact = archive_root() / key
+artifact.parent.mkdir(parents=True)
+artifact.write_bytes(payload)
+digest = hashlib.sha256(payload).hexdigest()
+job = ArchiveJob.objects.create(
+    id=job_id, kind=ArchiveJob.Kind.SYSTEM_RAW, status=ArchiveJob.Status.READY,
+    requested_by=user, filename=name, artifact_key=key, byte_size=len(payload),
+    file_sha256=digest, expires_at=timezone.now()+timedelta(hours=1),
+)
+client = Client(HTTP_HOST=host)
+client.force_login(user)
+url = client.post(f"/api/v1/admin/archive-jobs/{job.id}/download-ticket", secure=True).json()["url"]
+session = client.cookies["pkuba_sessionid"].OutputString(attrs=[])
+
+def get(path, slot=sys.argv[1], **headers):
+    conn = HTTPConnection(slot, 8080, timeout=10)
+    conn.request("GET", path, headers={"Host": host, **headers})
+    response = conn.getresponse()
+    body = response.read()
+    conn.close()
+    assert not response.getheader("X-PKUBA-Archive-Path")
+    return response, body
+
+assert get(url)[0].status == 401
+assert get("/"+quote(key))[1] != payload
+for condition, expected in (({"If-Match": '"different"'}, 412), ({"If-None-Match": f'"{digest}"'}, 304)):
+    res, body = get(url, Cookie=session, **condition)
+    assert res.status == expected and not body and not res.getheader("Set-Cookie")
+    assert not res.getheader("Content-Disposition")
+job.refresh_from_db()
+assert job.download_count == 0
+res, body = get(url, slot=sys.argv[1]+"-empty", Cookie=session)
+assert res.status == 404 and not res.getheader("Set-Cookie")
+assert not res.getheader("Content-Disposition")
+res, body = get(url, Cookie=session)
+assert res.status == 200 and body == payload
+assert res.getheader("Last-Modified") and res.getheader("ETag") == f'"{digest}"'
+assert res.getheader("Cache-Control") == "no-store, private"
+assert quote(name) in res.getheader("Content-Disposition")
+cookie = res.getheader("Set-Cookie")
+assert "HttpOnly" in cookie and "Secure" in cookie and "Max-Age=21600" in cookie
+headers = {"Cookie": session+"; "+cookie.split(";")[0], "Range": "bytes=5-"}
+res, body = get(url, **headers, **{"If-Range": res.getheader("ETag")})
+assert res.status == 206 and body == payload[5:]
+assert not res.getheader("Set-Cookie")
+res, body = get(url, **headers, **{"If-Range": '"different"'})
+assert res.status == 200 and body == payload
+assert get(url, Cookie=session, Range="bytes=100-")[0].status == 416
+PY
+
+echo "Slot Caddy to real Django forwarded-proto, web-login and archive regressions passed."

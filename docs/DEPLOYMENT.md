@@ -22,6 +22,10 @@
 永久 301 到管理站，保留路径和查询参数。各入口均使用 HTTPS 并发送 HSTS；域名须解析到网关，
 证书由 Caddy 自动管理。API 域名上的非 API 路径返回 404，不提供第二个管理站入口。
 
+蓝绿槽位的管理站 Caddy 将归档暂存卷只读挂载到独立于站点根目录的
+`/srv/private-archives`。仅对通过 Django 鉴权的下载响应执行内部文件交接，
+不挂载私有媒体卷。下载与续传合同见[备份与赛季归档](BACKUP_AND_ARCHIVE.md#浏览器下载与续传)。
+
 PostgreSQL 17 和 Caddy 2.10 的官方多架构 index 先由 release workflow 复制到项目 GHCR，
 再按同一个不可变 digest 使用；服务器不会直接拉取可变官方标签。release manifest 同时记录
 来源 digest、GHCR 镜像、应用镜像、tag 和 commit。API 生产镜像不包含测试、fixture、demo
